@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>TaxiPro — Pasajero</title>
+  <meta name="description" content="Módulo de Pasajero de TaxiPro: solicita viajes al instante o agenda tus reservas de taxi con monitoreo en tiempo real.">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link rel="stylesheet" href="/passenger/css/passenger.css">
+</head>
+<body>
+  <!-- Header / App Bar -->
+  <header class="passenger-app-header">
+    <div class="brand-badge">
+      <i class="fa-solid fa-taxi brand-icon"></i>
+      <span class="brand-text">Taxi<strong>Pro</strong> Pasajero</span>
+    </div>
+    <div class="user-status-bar" id="userStatusBar">
+      <span class="user-name" id="headerUserName">Invitado</span>
+      <button class="btn-logout" id="btnLogout" title="Cerrar sesión" style="display:none;">
+        <i class="fa-solid fa-right-from-bracket"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- Auth Screen Modal/View -->
+  <section class="screen-view active" id="screenAuth">
+    <div class="auth-card">
+      <div class="auth-brand-logo">
+        <i class="fa-solid fa-taxi"></i>
+      </div>
+      <h2>Bienvenido a TaxiPro</h2>
+      <p class="auth-subtitle">Tu servicio de taxi confiable, rápido y seguro.</p>
+
+      <div class="auth-form" id="authForm">
+        <button class="btn-primary btn-google" id="btnGoogleSignIn">
+          <i class="fa-brands fa-google"></i> Continuar con Google
+        </button>
+        <div class="auth-divider">
+          <span>O ACCESO DE DEMOSTRACIÓN</span>
+        </div>
+        <button class="btn-secondary" id="btnDemoPassenger">
+          <i class="fa-solid fa-user-check"></i> Entrar como Pasajero Demo
+        </button>
+      </div>
+
+      <div class="auth-footer-note">
+        <small><i class="fa-solid fa-shield-halved"></i> Conexión segura y cifrada con TaxiPro Central.</small>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main View: Solicitar Taxi o Reservar -->
+  <section class="screen-view" id="screenRequest">
+    <div class="request-layout">
+      <!-- Top floating address card -->
+      <div class="address-input-panel">
+        <div class="input-route-indicator">
+          <div class="dot-pickup"></div>
+          <div class="route-line"></div>
+          <div class="dot-dropoff"></div>
+        </div>
+        <div class="inputs-column">
+          <div class="input-group">
+            <input type="text" id="inputPickup" placeholder="¿Dónde te recogemos? (Origen)" autocomplete="off">
+            <button class="btn-icon" id="btnCurrentLocation" title="Usar mi ubicación actual">
+              <i class="fa-solid fa-crosshairs"></i>
+            </button>
+          </div>
+          <div class="input-group">
+            <input type="text" id="inputDropoff" placeholder="¿A dónde vas? (Destino)" autocomplete="off">
+          </div>
+        </div>
+      </div>
+
+      <!-- Map Container -->
+      <div class="map-viewport" id="passengerMap"></div>
+
+      <!-- Bottom Sheet: Quote / Booking Drawer -->
+      <div class="booking-drawer" id="bookingDrawer">
+        <div class="drawer-drag-pill"></div>
+
+        <!-- Mode Toggle: Inmediato vs Reserva -->
+        <div class="trip-mode-selector">
+          <button class="mode-tab active" id="tabImmediate" data-mode="immediate">
+            <i class="fa-solid fa-bolt"></i> Viajar Ahora
+          </button>
+          <button class="mode-tab" id="tabScheduled" data-mode="scheduled">
+            <i class="fa-solid fa-calendar-clock"></i> Reservar
+          </button>
+        </div>
+
+        <!-- Scheduled Picker (Hidden by default) -->
+        <div class="scheduled-picker-box" id="scheduledPickerBox" style="display:none;">
+          <label><i class="fa-solid fa-clock"></i> Fecha y hora de recogida:</label>
+          <input type="datetime-local" id="inputScheduledTime">
+        </div>
+
+        <!-- Fare Estimate Card -->
+        <div class="fare-quote-card" id="fareQuoteCard" style="display:none;">
+          <div class="quote-header">
+            <div class="car-type">
+              <i class="fa-solid fa-car-side"></i>
+              <span>TaxiPro Regular</span>
+            </div>
+            <div class="quote-price">
+              <span class="currency">$</span><span class="price-value" id="quotePrice">0.00</span>
+            </div>
+          </div>
+          <div class="quote-meta">
+            <span id="quoteDistance"><i class="fa-solid fa-route"></i> -- km</span>
+            <span id="quoteDuration"><i class="fa-solid fa-hourglass-half"></i> -- min</span>
+            <span class="badge-guaranteed"><i class="fa-solid fa-shield-check"></i> Tarifa Garantizada</span>
+          </div>
+        </div>
+
+        <!-- Notes / Passenger Input -->
+        <div class="notes-box">
+          <input type="text" id="inputTripNotes" placeholder="Instrucciones para el conductor (opcional)">
+        </div>
+
+        <!-- Confirm CTA Button -->
+        <button class="btn-confirm-trip" id="btnConfirmTrip" disabled>
+          <span id="btnConfirmText">Ingresa Origen y Destino</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Active Ride Tracking Screen -->
+  <section class="screen-view" id="screenActiveRide">
+    <div class="active-ride-layout">
+      <!-- Top banner status -->
+      <div class="ride-status-banner" id="rideStatusBanner">
+        <div class="pulse-indicator"></div>
+        <div class="status-texts">
+          <h3 id="activeRideStatusTitle">Buscando conductor...</h3>
+          <p id="activeRideStatusSubtitle">Notificando a unidades cercanas en tu zona.</p>
+        </div>
+      </div>
+
+      <!-- Live GPS Map View -->
+      <div class="active-map-viewport" id="activeRideMap"></div>
+
+      <!-- Driver Card & Trip Info Panel -->
+      <div class="active-ride-drawer">
+        <!-- Driver Info (Visible when assigned) -->
+        <div class="driver-info-panel" id="driverInfoPanel" style="display:none;">
+          <div class="driver-avatar-circle">
+            <i class="fa-solid fa-user-tie"></i>
+          </div>
+          <div class="driver-details">
+            <h4 id="activeDriverName">Nombre Conductor</h4>
+            <div class="driver-vehicle-specs">
+              <span class="driver-plate" id="activeDriverPlate">ABC-123</span>
+              <span class="driver-model" id="activeDriverModel">Toyota Corolla</span>
+            </div>
+          </div>
+          <div class="driver-actions">
+            <a href="#" class="btn-call-driver" id="btnCallDriver" title="Llamar conductor">
+              <i class="fa-solid fa-phone"></i>
+            </a>
+          </div>
+        </div>
+
+        <!-- Trip Summary Details -->
+        <div class="active-trip-summary">
+          <div class="summary-row">
+            <span class="summary-label"><i class="fa-solid fa-location-dot"></i> Origen:</span>
+            <span class="summary-val text-truncate" id="activePickupText">--</span>
+          </div>
+          <div class="summary-row">
+            <span class="summary-label"><i class="fa-solid fa-flag-checkered"></i> Destino:</span>
+            <span class="summary-val text-truncate" id="activeDropoffText">--</span>
+          </div>
+          <div class="summary-row fare-row">
+            <span class="summary-label"><i class="fa-solid fa-receipt"></i> Tarifa Total:</span>
+            <span class="summary-fare" id="activeFareText">$0.00</span>
+          </div>
+        </div>
+
+        <!-- Actions: Cancel Ride -->
+        <div class="active-ride-actions">
+          <button class="btn-cancel-ride" id="btnCancelActiveRide">
+            <i class="fa-solid fa-ban"></i> Cancelar Viaje
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Trip History Screen -->
+  <section class="screen-view" id="screenHistory">
+    <div class="history-view-container">
+      <div class="view-header">
+        <h2><i class="fa-solid fa-clock-rotate-left"></i> Mis Viajes</h2>
+        <span class="header-count" id="historyCountBadge">0 viajes</span>
+      </div>
+      <div class="history-list" id="historyListContainer">
+        <!-- Rendered dynamically -->
+        <div class="empty-state">
+          <i class="fa-solid fa-route"></i>
+          <p>Aún no tienes viajes completados.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Scheduled Reservations Screen -->
+  <section class="screen-view" id="screenReservations">
+    <div class="reservations-view-container">
+      <div class="view-header">
+        <h2><i class="fa-solid fa-calendar-days"></i> Mis Reservas</h2>
+        <span class="header-count" id="reservationsCountBadge">0 activas</span>
+      </div>
+      <div class="reservations-list" id="reservationsListContainer">
+        <!-- Rendered dynamically -->
+        <div class="empty-state">
+          <i class="fa-solid fa-calendar-check"></i>
+          <p>No tienes reservas programadas.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Profile Screen -->
+  <section class="screen-view" id="screenProfile">
+    <div class="profile-view-container">
+      <div class="profile-avatar-card">
+        <div class="avatar-large">
+          <i class="fa-solid fa-user"></i>
+        </div>
+        <h3 id="profileNameDisplay">Pasajero TaxiPro</h3>
+        <span class="profile-role-badge">Pasajero Oficial</span>
+      </div>
+
+      <div class="profile-stats-grid">
+        <div class="stat-card">
+          <span class="stat-num" id="profileCompletedTrips">0</span>
+          <span class="stat-lbl">Viajes Realizados</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-num" id="profileActiveReservations">0</span>
+          <span class="stat-lbl">Reservas Activas</span>
+        </div>
+      </div>
+
+      <div class="profile-form-card">
+        <h4><i class="fa-solid fa-id-card"></i> Datos Personales</h4>
+        <div class="form-group">
+          <label>Nombre Completo:</label>
+          <input type="text" id="inputProfileName" placeholder="Tu nombre">
+        </div>
+        <div class="form-group">
+          <label>Teléfono:</label>
+          <input type="tel" id="inputProfilePhone" placeholder="Tu número de contacto">
+        </div>
+        <div class="form-group">
+          <label>Correo Electrónico:</label>
+          <input type="email" id="inputProfileEmail" placeholder="Tu correo">
+        </div>
+        <button class="btn-save-profile" id="btnSaveProfile">
+          <i class="fa-solid fa-floppy-disk"></i> Guardar Cambios
+        </button>
+      </div>
+
+      <div class="profile-logout-card">
+        <button class="btn-danger-outline" id="btnProfileLogout">
+          <i class="fa-solid fa-right-from-bracket"></i> Cerrar Sesión
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Bottom Navigation Bar -->
+  <nav class="bottom-nav-bar" id="bottomNavBar" style="display:none;">
+    <button class="nav-item active" data-target="screenRequest" id="navRequest">
+      <i class="fa-solid fa-taxi"></i>
+      <span>Pedir</span>
+    </button>
+    <button class="nav-item" data-target="screenActiveRide" id="navActiveRide" style="display:none;">
+      <i class="fa-solid fa-location-crosshairs"></i>
+      <span>En Camino</span>
+      <span class="nav-pulse-dot"></span>
+    </button>
+    <button class="nav-item" data-target="screenReservations" id="navReservations">
+      <i class="fa-solid fa-calendar-check"></i>
+      <span>Reservas</span>
+    </button>
+    <button class="nav-item" data-target="screenHistory" id="navHistory">
+      <i class="fa-solid fa-clock-rotate-left"></i>
+      <span>Historial</span>
+    </button>
+    <button class="nav-item" data-target="screenProfile" id="navProfile">
+      <i class="fa-solid fa-user"></i>
+      <span>Perfil</span>
+    </button>
+  </nav>
+
+  <!-- Notification Toast Container -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- Scripts -->
+  <script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+  <!-- Google Maps Places API -->
+  <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDmJ7N82IYjNAY1Uq5d4pLno8kvxheUn5Y&libraries=places"></script>
+  <!-- Passenger Application Logic -->
+  <script src="/passenger/js/passenger-app.js"></script>
+</body>
+</html>

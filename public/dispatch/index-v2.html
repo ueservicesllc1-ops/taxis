@@ -26,17 +26,30 @@
                     <h1>TaxiPro</h1>
                 </div>
                 <nav class="main-nav">
-                    <button class="nav-btn active">
+                    <button class="nav-btn active" data-view="dispatch" id="navBtnDispatch">
                         <i data-lucide="clipboard-list"></i>
                         <span>Despacho</span>
                     </button>
-                    <button class="nav-btn">
+                    <button class="nav-btn" data-view="drivers" id="navBtnDrivers" style="position:relative;">
+                        <i data-lucide="car"></i>
+                        <span>Conductores</span>
+                        <span class="nav-badge" id="pendingDriversBadge" style="display:none; position:absolute; top:2px; right:4px; background:#f59e0b; color:#000; font-size:10px; font-weight:bold; border-radius:10px; padding:1px 6px;">0</span>
+                    </button>
+                    <button class="nav-btn" data-view="clients" id="navBtnClients">
+                        <i data-lucide="users"></i>
+                        <span>Clientes</span>
+                    </button>
+                    <button class="nav-btn" data-view="reports" id="navBtnReports">
                         <i data-lucide="bar-chart-3"></i>
                         <span>Reportes</span>
                     </button>
-                    <button class="nav-btn">
+                    <button class="nav-btn" data-view="config" id="navBtnConfig">
                         <i data-lucide="settings"></i>
                         <span>Config</span>
+                    </button>
+                    <button class="nav-btn" data-view="users" id="navBtnUsers">
+                        <i data-lucide="user-check"></i>
+                        <span>Operadores</span>
                     </button>
                 </nav>
             </div>
@@ -58,8 +71,8 @@
             </div>
         </header>
 
-        <!-- Main Layout -->
-        <div class="main-layout">
+        <!-- Main Layout (Vista Despacho) -->
+        <div class="main-layout" id="viewDispatch">
             <!-- Left Sidebar - New Job Form -->
             <aside class="left-sidebar">
                 <div class="sidebar-header">
@@ -431,25 +444,1477 @@
                 </div>
             </aside>
         </div>
+
+        <!-- ============================================ -->
+        <!-- VISTA: GESTIÓN Y VERIFICACIÓN DE CONDUCTORES -->
+        <!-- ============================================ -->
+        <div class="view-section" id="viewDrivers" style="display:none; flex:1; overflow-y:auto; padding:24px 32px; background:#0b0f19; color:#f8fafc;">
+            <!-- Header Sección -->
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:24px; flex-wrap:wrap; gap:16px;">
+                <div>
+                    <h2 style="font-size:22px; font-weight:800; color:#f8fafc; margin:0; display:flex; align-items:center; gap:10px;">
+                        <span style="background:linear-gradient(135deg, #FFD700, #f59e0b); -webkit-background-clip:text; -webkit-text-fill-color:transparent;">🚕 Flota y Verificación de Conductores</span>
+                    </h2>
+                    <p style="color:#94a3b8; font-size:13px; margin:4px 0 0;">Control de solicitudes, inspección de vehículos, revisión de documentos y auditoría de estado.</p>
+                </div>
+                <div style="display:flex; gap:10px;">
+                    <button type="button" id="btnRefreshDrivers" class="btn" style="background:#1e293b; color:#38bdf8; border:1px solid #334155; padding:8px 16px; border-radius:8px; font-weight:600; font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer;">
+                        <i data-lucide="refresh-cw" style="width:14px; height:14px;"></i>
+                        <span>Actualizar</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- KPI Cards de Conductores -->
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:14px; margin-bottom:24px;">
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span style="color:#94a3b8; font-size:12px; font-weight:600; text-transform:uppercase;">Total Flota</span>
+                        <i data-lucide="users" style="color:#38bdf8; width:18px; height:18px;"></i>
+                    </div>
+                    <div id="kpiDriversTotal" style="font-size:26px; font-weight:800; color:#f8fafc; margin-top:8px;">0</div>
+                    <span style="color:#64748b; font-size:11px;">Conductores registrados</span>
+                </div>
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span style="color:#94a3b8; font-size:12px; font-weight:600; text-transform:uppercase;">Aprobados</span>
+                        <i data-lucide="check-circle" style="color:#22c55e; width:18px; height:18px;"></i>
+                    </div>
+                    <div id="kpiDriversApproved" style="font-size:26px; font-weight:800; color:#22c55e; margin-top:8px;">0</div>
+                    <span style="color:#22c55e; font-size:11px;">🟢 Operando en la central</span>
+                </div>
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span style="color:#94a3b8; font-size:12px; font-weight:600; text-transform:uppercase;">En Revisión</span>
+                        <i data-lucide="clock" style="color:#f59e0b; width:18px; height:18px;"></i>
+                    </div>
+                    <div id="kpiDriversReview" style="font-size:26px; font-weight:800; color:#f59e0b; margin-top:8px;">0</div>
+                    <span style="color:#f59e0b; font-size:11px;">🟡 Pendiente / En revisión</span>
+                </div>
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span style="color:#94a3b8; font-size:12px; font-weight:600; text-transform:uppercase;">Doc. Faltante</span>
+                        <i data-lucide="alert-circle" style="color:#fb923c; width:18px; height:18px;"></i>
+                    </div>
+                    <div id="kpiDriversMissing" style="font-size:26px; font-weight:800; color:#fb923c; margin-top:8px;">0</div>
+                    <span style="color:#fb923c; font-size:11px;">🟠 Documentos requeridos</span>
+                </div>
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span style="color:#94a3b8; font-size:12px; font-weight:600; text-transform:uppercase;">Doc. Por Vencer</span>
+                        <i data-lucide="calendar" style="color:#38bdf8; width:18px; height:18px;"></i>
+                    </div>
+                    <div id="kpiDriversExpiringDocs" style="font-size:26px; font-weight:800; color:#38bdf8; margin-top:8px;">0</div>
+                    <span style="color:#38bdf8; font-size:11px;">⚠️ Vencimiento &lt; 30 días</span>
+                </div>
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span style="color:#94a3b8; font-size:12px; font-weight:600; text-transform:uppercase;">Restringidos</span>
+                        <i data-lucide="shield-alert" style="color:#ef4444; width:18px; height:18px;"></i>
+                    </div>
+                    <div id="kpiDriversBlocked" style="font-size:26px; font-weight:800; color:#ef4444; margin-top:8px;">0</div>
+                    <span style="color:#ef4444; font-size:11px;">🔴 Suspendidos / Bloqueados</span>
+                </div>
+            </div>
+
+            <!-- SECCIÓN: ACCIONES PENDIENTES DE AUDITORÍA Y HARDENING -->
+            <div id="pendingActionsSection" style="background:#131d31; border:1px solid #334155; border-radius:12px; padding:18px 20px; margin-bottom:20px; display:none;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
+                    <div style="display:flex; align-items:center; gap:10px;">
+                        <span style="background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.4); color:#ef4444; padding:3px 10px; border-radius:6px; font-size:11px; font-weight:800; letter-spacing:0.5px;">CENTRAL AUDITORÍA</span>
+                        <h3 style="margin:0; font-size:15px; font-weight:700; color:#f8fafc; letter-spacing:0.3px;">Acciones Pendientes y Alertas Prioritarias</h3>
+                    </div>
+                    <span id="pendingActionsCountBadge" style="background:#ef4444; color:#fff; font-size:11px; font-weight:700; padding:3px 10px; border-radius:10px;">0 alertas</span>
+                </div>
+                <div id="pendingActionsList" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:12px;">
+                    <!-- Items cargados dinámicamente -->
+                </div>
+            </div>
+
+            <!-- Barra de Filtros y Búsqueda -->
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px; margin-bottom:20px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                    <!-- Tabs de Filtro de Estado -->
+                    <div class="driver-filter-tabs" style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button type="button" class="d-filter-btn active" data-filter="all" style="padding:6px 14px; border-radius:8px; font-size:12px; font-weight:700; border:none; cursor:pointer; background:#2563eb; color:#fff;">Todos (<span id="countAll">0</span>)</button>
+                        <button type="button" class="d-filter-btn" data-filter="pending" style="padding:6px 14px; border-radius:8px; font-size:12px; font-weight:600; border:1px solid #334155; cursor:pointer; background:#1e293b; color:#94a3b8;">Pendientes</button>
+                        <button type="button" class="d-filter-btn" data-filter="under_review" style="padding:6px 14px; border-radius:8px; font-size:12px; font-weight:600; border:1px solid #334155; cursor:pointer; background:#1e293b; color:#94a3b8;">En Revisión</button>
+                        <button type="button" class="d-filter-btn" data-filter="approved" style="padding:6px 14px; border-radius:8px; font-size:12px; font-weight:600; border:1px solid #334155; cursor:pointer; background:#1e293b; color:#94a3b8;">Aprobados</button>
+                        <button type="button" class="d-filter-btn" data-filter="missing_docs" style="padding:6px 14px; border-radius:8px; font-size:12px; font-weight:600; border:1px solid #334155; cursor:pointer; background:#1e293b; color:#94a3b8;">Doc. Faltante</button>
+                        <button type="button" class="d-filter-btn" data-filter="rejected" style="padding:6px 14px; border-radius:8px; font-size:12px; font-weight:600; border:1px solid #334155; cursor:pointer; background:#1e293b; color:#94a3b8;">Rechazados</button>
+                        <button type="button" class="d-filter-btn" data-filter="suspended" style="padding:6px 14px; border-radius:8px; font-size:12px; font-weight:600; border:1px solid #334155; cursor:pointer; background:#1e293b; color:#94a3b8;">Suspendidos</button>
+                        <button type="button" class="d-filter-btn" data-filter="blocked" style="padding:6px 14px; border-radius:8px; font-size:12px; font-weight:600; border:1px solid #334155; cursor:pointer; background:#1e293b; color:#94a3b8;">Bloqueados</button>
+                    </div>
+
+                    <!-- Filtros Combinables: Marca y Color -->
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <select id="driverFilterBrand" style="background:#0f172a; border:1px solid #334155; color:#f8fafc; padding:7px 10px; border-radius:8px; font-size:12px; outline:none; cursor:pointer;">
+                            <option value="all">🚗 Todas las Marcas</option>
+                            <option value="Toyota">Toyota</option>
+                            <option value="Honda">Honda</option>
+                            <option value="Ford">Ford</option>
+                            <option value="Chevrolet">Chevrolet</option>
+                            <option value="Nissan">Nissan</option>
+                            <option value="Hyundai">Hyundai</option>
+                            <option value="Kia">Kia</option>
+                            <option value="Tesla">Tesla</option>
+                            <option value="Volkswagen">Volkswagen</option>
+                            <option value="Jeep">Jeep</option>
+                        </select>
+                        <select id="driverFilterColor" style="background:#0f172a; border:1px solid #334155; color:#f8fafc; padding:7px 10px; border-radius:8px; font-size:12px; outline:none; cursor:pointer;">
+                            <option value="all">🎨 Todos los Colores</option>
+                            <option value="Blanco">Blanco</option>
+                            <option value="Negro">Negro</option>
+                            <option value="Rojo">Rojo</option>
+                            <option value="Azul">Azul</option>
+                            <option value="Gris">Gris</option>
+                            <option value="Plata">Plata</option>
+                            <option value="Amarillo">Amarillo</option>
+                            <option value="Verde">Verde</option>
+                        </select>
+                    </div>
+
+                    <!-- Buscador Multi-criterio -->
+                    <div style="position:relative; min-width:280px; flex:1; max-width:400px;">
+                        <i data-lucide="search" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); width:16px; height:16px; color:#64748b;"></i>
+                        <input type="text" id="driverSearchInput" placeholder="Buscar por nombre, tel, ID, placa, VIN, color, marca..." style="width:100%; background:#0f172a; border:1px solid #334155; color:#f8fafc; padding:8px 12px 8px 36px; border-radius:8px; font-size:13px; outline:none;" />
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tabla de Conductores -->
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; overflow:hidden;">
+                <div style="overflow-x:auto;">
+                    <table style="width:100%; border-collapse:collapse; text-align:left; font-size:13px;">
+                        <thead>
+                            <tr style="background:#0f172a; border-bottom:1px solid #1e293b; color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;">
+                                <th style="padding:14px 16px;">Conductor</th>
+                                <th style="padding:14px 16px;">Teléfono</th>
+                                <th style="padding:14px 16px;">Vehículo</th>
+                                <th style="padding:14px 16px;">Color</th>
+                                <th style="padding:14px 16px;">Placa / VIN</th>
+                                <th style="padding:14px 16px;">Documentación</th>
+                                <th style="padding:14px 16px;">Verificación</th>
+                                <th style="padding:14px 16px;">En Vivo</th>
+                                <th style="padding:14px 16px; text-align:right;">Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody id="driversTableBody">
+                            <tr>
+                                <td colspan="9" style="text-align:center; padding:32px; color:#64748b;">Cargando conductores...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- ============================================ -->
+        <!-- VISTA: DIRECTORIO DE PASAJEROS / CLIENTES    -->
+        <!-- ============================================ -->
+        <div class="view-section" id="viewClients" style="display:none; flex:1; overflow-y:auto; padding:24px 32px; background:#0b0f19; color:#f8fafc;">
+            <!-- Header Sección -->
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:24px; flex-wrap:wrap; gap:16px;">
+                <div>
+                    <h2 style="font-size:22px; font-weight:800; color:#f8fafc; margin:0; display:flex; align-items:center; gap:10px;">
+                        <span style="background:linear-gradient(135deg, #38bdf8, #818cf8); -webkit-background-clip:text; -webkit-text-fill-color:transparent;">👥 Directorio de Clientes y Pasajeros</span>
+                    </h2>
+                    <p style="color:#94a3b8; font-size:13px; margin:4px 0 0;">Historial unificado de pasajeros, frecuencias de viaje, direcciones preferidas y notas de atención.</p>
+                </div>
+                <div style="display:flex; gap:10px;">
+                    <button type="button" id="btnOpenNewClientModal" class="btn" style="background:#2563eb; color:#fff; border:none; padding:8px 16px; border-radius:8px; font-weight:700; font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer;">
+                        <i data-lucide="user-plus" style="width:14px; height:14px;"></i>
+                        <span>+ Registrar Cliente</span>
+                    </button>
+                    <button type="button" id="btnRefreshClients" class="btn" style="background:#1e293b; color:#38bdf8; border:1px solid #334155; padding:8px 16px; border-radius:8px; font-weight:600; font-size:13px; display:flex; align-items:center; gap:6px; cursor:pointer;">
+                        <i data-lucide="refresh-cw" style="width:14px; height:14px;"></i>
+                        <span>Actualizar</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- KPI Cards de Clientes -->
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:14px; margin-bottom:24px;">
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span style="color:#94a3b8; font-size:12px; font-weight:600; text-transform:uppercase;">Total Pasajeros</span>
+                        <i data-lucide="users" style="color:#38bdf8; width:18px; height:18px;"></i>
+                    </div>
+                    <div id="kpiClientsTotal" style="font-size:26px; font-weight:800; color:#f8fafc; margin-top:8px;">0</div>
+                    <span style="color:#64748b; font-size:11px;">En la base de datos</span>
+                </div>
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span style="color:#94a3b8; font-size:12px; font-weight:600; text-transform:uppercase;">Clientes VIP</span>
+                        <i data-lucide="star" style="color:#f59e0b; width:18px; height:18px;"></i>
+                    </div>
+                    <div id="kpiClientsVip" style="font-size:26px; font-weight:800; color:#f59e0b; margin-top:8px;">0</div>
+                    <span style="color:#f59e0b; font-size:11px;">⭐ Pasajeros frecuentes</span>
+                </div>
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span style="color:#94a3b8; font-size:12px; font-weight:600; text-transform:uppercase;">Total Servicios Atendidos</span>
+                        <i data-lucide="navigation" style="color:#10b981; width:18px; height:18px;"></i>
+                    </div>
+                    <div id="kpiClientsRides" style="font-size:26px; font-weight:800; color:#10b981; margin-top:8px;">0</div>
+                    <span style="color:#10b981; font-size:11px;">Viajes completados</span>
+                </div>
+            </div>
+
+            <!-- Filtros y Búsqueda de Clientes -->
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px; margin-bottom:20px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap;">
+                    <div style="display:flex; gap:10px; align-items:center;">
+                        <span style="color:#94a3b8; font-size:13px; font-weight:600;">Filtrar Estado:</span>
+                        <select id="clientStatusFilter" style="background:#0f172a; border:1px solid #334155; color:#f8fafc; padding:7px 12px; border-radius:8px; font-size:13px; outline:none;">
+                            <option value="all">Todos los clientes</option>
+                            <option value="active">Activos</option>
+                            <option value="vip">VIP / Frecuentes</option>
+                            <option value="blocked">Bloqueados</option>
+                        </select>
+                    </div>
+                    <div style="position:relative; min-width:320px; flex:1; max-width:450px;">
+                        <i data-lucide="search" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); width:16px; height:16px; color:#64748b;"></i>
+                        <input type="text" id="clientSearchInput" placeholder="Buscar por nombre, teléfono, dirección o ID..." style="width:100%; background:#0f172a; border:1px solid #334155; color:#f8fafc; padding:8px 12px 8px 36px; border-radius:8px; font-size:13px; outline:none;" />
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tabla de Clientes -->
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; overflow:hidden;">
+                <div style="overflow-x:auto;">
+                    <table style="width:100%; border-collapse:collapse; text-align:left; font-size:13px;">
+                        <thead>
+                            <tr style="background:#0f172a; border-bottom:1px solid #1e293b; color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;">
+                                <th style="padding:14px 16px;">ID</th>
+                                <th style="padding:14px 16px;">Pasajero</th>
+                                <th style="padding:14px 16px;">Teléfono</th>
+                                <th style="padding:14px 16px;">Dirección Habitual</th>
+                                <th style="padding:14px 16px; text-align:center;">Viajes</th>
+                                <th style="padding:14px 16px;">Último Servicio</th>
+                                <th style="padding:14px 16px;">Total Gastado</th>
+                                <th style="padding:14px 16px;">Estado</th>
+                                <th style="padding:14px 16px; text-align:right;">Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody id="clientsTableBody">
+                            <tr>
+                                <td colspan="9" style="text-align:center; padding:32px; color:#64748b;">Cargando directorio de clientes...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
     </div>
 
-    <!-- Driver Verification Modal (Admin Approval) -->
-    <div id="driverVerificationModal" class="modal-overlay hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.8); display:none; align-items:center; justify-content:center; z-index:9999; backdrop-filter:blur(4px);">
-        <div class="modal-content" style="background:#18181b; border:1px solid #3f3f46; border-radius:12px; width:92%; max-width:560px; max-height:90vh; overflow-y:auto; padding:20px; color:#f4f4f5; box-shadow:0 20px 25px -5px rgba(0,0,0,0.6);">
-            <div class="modal-header" style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #27272a; padding-bottom:12px;">
-                <h3 style="display:flex; align-items:center; gap:8px; color:#38bdf8; font-size:16px; margin:0;">
-                    <i data-lucide="shield-check"></i> Revisión y Aprobación de Conductor
-                </h3>
-                <button type="button" class="btn-icon close-modal" style="background:none; border:none; color:#a1a1aa; font-size:20px; cursor:pointer;">&times;</button>
+    <!-- Vista Configuración Administrativa (Fase 4) -->
+    <div class="view-section" id="viewConfig" style="display:none; flex:1; overflow-y:auto; padding:24px 32px; background:#0b0f19; color:#f8fafc;">
+        <!-- Header de Configuración -->
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:24px; border-bottom:1px solid #1e293b; padding-bottom:16px;">
+            <div>
+                <h1 style="font-size:24px; font-weight:700; margin:0 0 6px 0; color:#f8fafc; display:flex; align-items:center; gap:10px;">
+                    <i data-lucide="settings" style="color:#38bdf8;"></i> Configuración del Sistema
+                </h1>
+                <p style="margin:0; font-size:13px; color:#94a3b8;">
+                    Administración autoritativa de tarifas, tiempos de espera, comisión de plataforma y reglas operativas.
+                </p>
             </div>
-            <div class="modal-body" id="verificationDetails" style="padding:16px 0;">
-                <!-- Dynamic Content -->
-            </div>
-            <div class="modal-footer" style="display:flex; justify-content:flex-end; gap:10px; border-top:1px solid #27272a; padding-top:14px;">
-                <button type="button" class="btn-cancel reject-driver" style="background:#27272a; color:#f87171; border:1px solid #ef444440; padding:8px 16px; border-radius:8px; font-weight:700; cursor:pointer;">Rechazar Solicitud</button>
-                <button type="button" class="btn-create approve-driver" style="background:#10b981; color:#fff; border:none; padding:8px 20px; border-radius:8px; font-weight:700; cursor:pointer; display:flex; align-items:center; gap:6px;">
-                    <span>✓ Aprobar y Activar Conductor</span>
+            <div style="display:flex; align-items:center; gap:12px;">
+                <span id="configRbacBadge" style="background:#1e293b; border:1px solid #334155; color:#94a3b8; font-size:11px; font-weight:700; padding:6px 12px; border-radius:8px; display:flex; align-items:center; gap:6px;">
+                    <span style="width:8px; height:8px; border-radius:50%; background:#10b981;"></span>
+                    <span id="configRbacRoleText">ROL: ADMIN</span>
+                </span>
+                <button type="button" id="btnResetConfigDefaults" style="background:#27272a; border:1px solid #ef4444; color:#ef4444; padding:8px 14px; border-radius:8px; font-size:12px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:6px; transition:all 0.2s;">
+                    <i data-lucide="rotate-ccw" style="width:14px; height:14px;"></i>
+                    <span>Restaurar Valores Predeterminados</span>
                 </button>
+            </div>
+        </div>
+
+        <!-- Navegación por pestañas de configuración -->
+        <div style="display:flex; gap:8px; margin-bottom:24px; border-bottom:1px solid #1e293b; padding-bottom:8px; overflow-x:auto;">
+            <button type="button" class="config-tab-btn active" data-tab="fares" style="background:#2563eb; color:#fff; border:none; padding:8px 16px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <i data-lucide="dollar-sign" style="width:15px; height:15px;"></i> Tarifas Base & KM
+            </button>
+            <button type="button" class="config-tab-btn" data-tab="waiting" style="background:#1e293b; color:#94a3b8; border:none; padding:8px 16px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <i data-lucide="clock" style="width:15px; height:15px;"></i> Tiempo de Espera
+            </button>
+            <button type="button" class="config-tab-btn" data-tab="commission" style="background:#1e293b; color:#94a3b8; border:none; padding:8px 16px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <i data-lucide="percent" style="width:15px; height:15px;"></i> Comisión TaxiPro
+            </button>
+            <button type="button" class="config-tab-btn" data-tab="tolls" style="background:#1e293b; color:#94a3b8; border:none; padding:8px 16px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <i data-lucide="milestone" style="width:15px; height:15px;"></i> Peajes Predefinidos
+            </button>
+            <button type="button" class="config-tab-btn" data-tab="operation" style="background:#1e293b; color:#94a3b8; border:none; padding:8px 16px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <i data-lucide="sliders" style="width:15px; height:15px;"></i> Operación
+            </button>
+            <button type="button" class="config-tab-btn" data-tab="audit" style="background:#1e293b; color:#94a3b8; border:none; padding:8px 16px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <i data-lucide="history" style="width:15px; height:15px;"></i> Historial de Auditoría
+            </button>
+        </div>
+
+        <!-- Pestaña 1: Tarifas -->
+        <div id="configTabFares" class="config-tab-content">
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:24px; max-width:680px;">
+                <h3 style="margin:0 0 16px 0; font-size:16px; color:#38bdf8; display:flex; align-items:center; gap:8px;">
+                    <i data-lucide="tag"></i> Parámetros de Tarifas
+                </h3>
+                <form id="formConfigFares" onsubmit="return false;">
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:20px;">
+                        <div>
+                            <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:6px;">Tarifa Base ($)</label>
+                            <input type="number" step="0.01" min="0" id="cfgBaseFare" required style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:10px 14px; border-radius:8px; font-size:14px;">
+                        </div>
+                        <div>
+                            <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:6px;">Precio por Kilómetro ($)</label>
+                            <input type="number" step="0.01" min="0" id="cfgPricePerKm" required style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:10px 14px; border-radius:8px; font-size:14px;">
+                        </div>
+                        <div>
+                            <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:6px;">Precio por Minuto ($)</label>
+                            <input type="number" step="0.01" min="0" id="cfgPricePerMinute" required style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:10px 14px; border-radius:8px; font-size:14px;">
+                        </div>
+                        <div>
+                            <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:6px;">Tarifa Mínima Oficial ($)</label>
+                            <input type="number" step="0.01" min="0" id="cfgMinimumFare" required style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:10px 14px; border-radius:8px; font-size:14px;">
+                        </div>
+                    </div>
+                    <div style="display:flex; justify-content:flex-end;">
+                        <button type="submit" class="btn-save-config" id="btnSaveFares" style="background:#2563eb; color:#fff; border:none; padding:10px 20px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                            <i data-lucide="save"></i> Guardar Tarifas
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Pestaña 2: Tiempo de Espera -->
+        <div id="configTabWaiting" class="config-tab-content" style="display:none;">
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:24px; max-width:680px;">
+                <h3 style="margin:0 0 16px 0; font-size:16px; color:#38bdf8; display:flex; align-items:center; gap:8px;">
+                    <i data-lucide="clock"></i> Reglas de Tiempo de Espera
+                </h3>
+                <form id="formConfigWaiting" onsubmit="return false;">
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:20px;">
+                        <div>
+                            <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:6px;">Minutos Gratis de Cortesía</label>
+                            <input type="number" step="1" min="0" id="cfgFreeWaitingMinutes" required style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:10px 14px; border-radius:8px; font-size:14px;">
+                        </div>
+                        <div>
+                            <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:6px;">Precio por Minuto Posterior ($)</label>
+                            <input type="number" step="0.01" min="0" id="cfgWaitingPricePerMinute" required style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:10px 14px; border-radius:8px; font-size:14px;">
+                        </div>
+                    </div>
+                    <div style="display:flex; justify-content:flex-end;">
+                        <button type="submit" class="btn-save-config" id="btnSaveWaiting" style="background:#2563eb; color:#fff; border:none; padding:10px 20px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                            <i data-lucide="save"></i> Guardar Tiempo de Espera
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Pestaña 3: Comisión -->
+        <div id="configTabCommission" class="config-tab-content" style="display:none;">
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:24px; max-width:680px;">
+                <h3 style="margin:0 0 16px 0; font-size:16px; color:#38bdf8; display:flex; align-items:center; gap:8px;">
+                    <i data-lucide="percent"></i> Comisión Oficial de TaxiPro
+                </h3>
+                <form id="formConfigCommission" onsubmit="return false;">
+                    <div style="margin-bottom:20px;">
+                        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:6px;">Porcentaje de Comisión (%)</label>
+                        <div style="position:relative; max-width:320px;">
+                            <input type="number" step="0.01" min="0" max="100" id="cfgCommissionRate" required style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:10px 14px; border-radius:8px; font-size:14px;">
+                            <span style="position:absolute; right:12px; top:50%; transform:translateY(-50%); color:#94a3b8; font-weight:bold;">%</span>
+                        </div>
+                        <p style="font-size:12px; color:#64748b; margin:6px 0 0 0;">
+                            Rango permitido: 0.00% a 100.00%. Se aplica sobre la tarifa final autorizada de cada nuevo viaje.
+                        </p>
+                    </div>
+                    <div style="display:flex; justify-content:flex-end;">
+                        <button type="submit" class="btn-save-config" id="btnSaveCommission" style="background:#2563eb; color:#fff; border:none; padding:10px 20px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                            <i data-lucide="save"></i> Guardar Comisión
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Pestaña 4: Peajes Predefinidos -->
+        <div id="configTabTolls" class="config-tab-content" style="display:none;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+                <h3 style="margin:0; font-size:16px; color:#38bdf8; display:flex; align-items:center; gap:8px;">
+                    <i data-lucide="milestone"></i> Catálogo de Peajes Predefinidos
+                </h3>
+                <button type="button" id="btnOpenAddTollModal" style="background:#10b981; color:#fff; border:none; padding:8px 14px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                    <i data-lucide="plus"></i> Agregar Peaje
+                </button>
+            </div>
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; overflow:hidden;">
+                <table style="width:100%; border-collapse:collapse; text-align:left; font-size:13px;">
+                    <thead>
+                        <tr style="background:#0f172a; border-bottom:1px solid #1e293b; color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;">
+                            <th style="padding:14px 16px;">Nombre del Peaje</th>
+                            <th style="padding:14px 16px;">Monto Oficial ($)</th>
+                            <th style="padding:14px 16px;">Estado</th>
+                            <th style="padding:14px 16px; text-align:right;">Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody id="configTollsTableBody">
+                        <tr>
+                            <td colspan="4" style="text-align:center; padding:24px; color:#64748b;">Cargando catálogo de peajes...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Pestaña 5: Operación -->
+        <div id="configTabOperation" class="config-tab-content" style="display:none;">
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:24px; max-width:680px;">
+                <h3 style="margin:0 0 16px 0; font-size:16px; color:#38bdf8; display:flex; align-items:center; gap:8px;">
+                    <i data-lucide="sliders"></i> Parámetros Operativos
+                </h3>
+                <form id="formConfigOperation" onsubmit="return false;">
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:20px;">
+                        <div>
+                            <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:6px;">Tiempo de Oferta al Conductor (seg)</label>
+                            <input type="number" step="1" min="5" max="120" id="cfgOfferTimeoutSeconds" required style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:10px 14px; border-radius:8px; font-size:14px;">
+                        </div>
+                        <div>
+                            <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:6px;">Anticipación Reservas por Defecto (min)</label>
+                            <input type="number" step="1" min="5" max="180" id="cfgDefaultLeadTimeMinutes" required style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:10px 14px; border-radius:8px; font-size:14px;">
+                        </div>
+                    </div>
+                    <div style="display:flex; justify-content:flex-end;">
+                        <button type="submit" class="btn-save-config" id="btnSaveOperation" style="background:#2563eb; color:#fff; border:none; padding:10px 20px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                            <i data-lucide="save"></i> Guardar Operación
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Pestaña 6: Historial de Auditoría -->
+        <div id="configTabAudit" class="config-tab-content" style="display:none;">
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; overflow:hidden;">
+                <div style="padding:16px 20px; border-bottom:1px solid #1e293b; display:flex; justify-content:space-between; align-items:center;">
+                    <h3 style="margin:0; font-size:15px; color:#38bdf8; display:flex; align-items:center; gap:8px;">
+                        <i data-lucide="history"></i> Registro Inmutable de Cambios de Configuración
+                    </h3>
+                    <button type="button" id="btnRefreshConfigAudit" style="background:#1e293b; border:1px solid #334155; color:#94a3b8; padding:6px 12px; border-radius:6px; font-size:12px; cursor:pointer; display:flex; align-items:center; gap:4px;">
+                        <i data-lucide="refresh-cw" style="width:13px; height:13px;"></i> Actualizar
+                    </button>
+                </div>
+                <table style="width:100%; border-collapse:collapse; text-align:left; font-size:13px;">
+                    <thead>
+                        <tr style="background:#0f172a; border-bottom:1px solid #1e293b; color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;">
+                            <th style="padding:14px 16px;">Fecha / Hora</th>
+                            <th style="padding:14px 16px;">Usuario</th>
+                            <th style="padding:14px 16px;">Acción</th>
+                            <th style="padding:14px 16px;">Detalle / Cambio</th>
+                        </tr>
+                    </thead>
+                    <tbody id="configAuditTableBody">
+                        <tr>
+                            <td colspan="4" style="text-align:center; padding:24px; color:#64748b;">Cargando historial de auditoría...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Vista de Reportes y Estadísticas (Fase 5) -->
+    <div class="view-section" id="viewReports" style="display:none; flex:1; overflow-y:auto; padding:24px 32px; background:#0b0f19; color:#f8fafc;">
+        <!-- Header de Reportes y Filtro de Fechas -->
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:16px; margin-bottom:20px; border-bottom:1px solid #1e293b; padding-bottom:16px;">
+            <div>
+                <h1 style="font-size:24px; font-weight:700; margin:0 0 6px 0; color:#f8fafc; display:flex; align-items:center; gap:10px;">
+                    <i data-lucide="bar-chart-3" style="color:#38bdf8;"></i> Reportes y Estadísticas
+                </h1>
+                <p style="margin:0; font-size:13px; color:#94a3b8;">
+                    Métricas operativas, financieras y de rendimiento autoritativas en tiempo real.
+                </p>
+            </div>
+
+            <!-- Botones de Exportación -->
+            <div style="display:flex; align-items:center; gap:10px;">
+                <div style="position:relative; display:inline-block;" id="reportsExportMenuContainer">
+                    <button type="button" id="btnToggleExportMenu" style="background:#0284c7; hover:background:#0369a1; border:none; color:#fff; padding:8px 16px; border-radius:8px; font-size:13px; font-weight:700; cursor:pointer; display:flex; align-items:center; gap:8px; box-shadow:0 4px 6px -1px rgba(2,132,199,0.3);">
+                        <i data-lucide="download" style="width:16px; height:16px;"></i>
+                        <span>Exportar Reporte</span>
+                        <i data-lucide="chevron-down" style="width:14px; height:14px;"></i>
+                    </button>
+                    <div id="reportsExportDropdown" style="display:none; position:absolute; right:0; top:calc(100% + 6px); background:#1e293b; border:1px solid #334155; border-radius:10px; width:220px; box-shadow:0 10px 15px -3px rgba(0,0,0,0.5); z-index:100; overflow:hidden;">
+                        <button type="button" id="btnExportCsv" style="width:100%; text-align:left; padding:10px 14px; background:transparent; border:none; color:#f8fafc; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:10px; border-bottom:1px solid #334155;">
+                            <i data-lucide="file-text" style="color:#38bdf8; width:16px; height:16px;"></i>
+                            <div>
+                                <div style="font-weight:600;">Exportar a CSV</div>
+                                <div style="font-size:10px; color:#94a3b8;">Viajes filtrados (.csv)</div>
+                            </div>
+                        </button>
+                        <button type="button" id="btnExportExcel" style="width:100%; text-align:left; padding:10px 14px; background:transparent; border:none; color:#f8fafc; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:10px; border-bottom:1px solid #334155;">
+                            <i data-lucide="file-spreadsheet" style="color:#10b981; width:16px; height:16px;"></i>
+                            <div>
+                                <div style="font-weight:600;">Exportar a Excel</div>
+                                <div style="font-size:10px; color:#94a3b8;">5 Hojas de cálculo (.xlsx)</div>
+                            </div>
+                        </button>
+                        <button type="button" id="btnExportPdf" style="width:100%; text-align:left; padding:10px 14px; background:transparent; border:none; color:#f8fafc; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:10px;">
+                            <i data-lucide="file-pie-chart" style="color:#f59e0b; width:16px; height:16px;"></i>
+                            <div>
+                                <div style="font-weight:600;">Exportar a PDF</div>
+                                <div style="font-size:10px; color:#94a3b8;">Informe ejecutivo (.pdf)</div>
+                            </div>
+                        </button>
+                    </div>
+                </div>
+
+                <button type="button" id="btnRefreshReports" style="background:#1e293b; border:1px solid #334155; color:#94a3b8; padding:8px 14px; border-radius:8px; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                    <i data-lucide="refresh-cw" style="width:14px; height:14px;"></i> Actualizar
+                </button>
+            </div>
+        </div>
+
+        <!-- Barra de Filtros (Períodos, Conductores, Estados, Pagos) -->
+        <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:14px 18px; margin-bottom:20px; display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end;">
+            <!-- Selector de Período -->
+            <div>
+                <label style="font-size:11px; font-weight:700; color:#94a3b8; display:block; margin-bottom:4px; text-transform:uppercase;">Período</label>
+                <select id="repFilterPreset" style="background:#0f172a; border:1px solid #334155; color:#f8fafc; padding:7px 12px; border-radius:8px; font-size:12px; font-weight:600; cursor:pointer;">
+                    <option value="today" selected>Hoy</option>
+                    <option value="yesterday">Ayer</option>
+                    <option value="this_week">Esta Semana</option>
+                    <option value="last_week">Semana Anterior</option>
+                    <option value="this_month">Este Mes</option>
+                    <option value="last_month">Mes Anterior</option>
+                    <option value="custom">Rango Personalizado...</option>
+                </select>
+            </div>
+
+            <!-- Fechas Personalizadas (Oculto por defecto) -->
+            <div id="repCustomDatesContainer" style="display:none; align-items:center; gap:8px;">
+                <div>
+                    <label style="font-size:11px; font-weight:700; color:#94a3b8; display:block; margin-bottom:4px; text-transform:uppercase;">Desde</label>
+                    <input type="date" id="repStartDate" style="background:#0f172a; border:1px solid #334155; color:#f8fafc; padding:6px 10px; border-radius:8px; font-size:12px;">
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:700; color:#94a3b8; display:block; margin-bottom:4px; text-transform:uppercase;">Hasta (Inclusive)</label>
+                    <input type="date" id="repEndDate" style="background:#0f172a; border:1px solid #334155; color:#f8fafc; padding:6px 10px; border-radius:8px; font-size:12px;">
+                </div>
+            </div>
+
+            <!-- Filtro Estado de Viaje -->
+            <div>
+                <label style="font-size:11px; font-weight:700; color:#94a3b8; display:block; margin-bottom:4px; text-transform:uppercase;">Estado</label>
+                <select id="repFilterStatus" style="background:#0f172a; border:1px solid #334155; color:#f8fafc; padding:7px 12px; border-radius:8px; font-size:12px; cursor:pointer;">
+                    <option value="all" selected>Todos los Estados</option>
+                    <option value="completed">Completados</option>
+                    <option value="cancelled">Cancelados</option>
+                    <option value="in_progress">En Curso / Activos</option>
+                    <option value="scheduled">Programados</option>
+                </select>
+            </div>
+
+            <!-- Filtro Conductor -->
+            <div>
+                <label style="font-size:11px; font-weight:700; color:#94a3b8; display:block; margin-bottom:4px; text-transform:uppercase;">Conductor</label>
+                <select id="repFilterDriver" style="background:#0f172a; border:1px solid #334155; color:#f8fafc; padding:7px 12px; border-radius:8px; font-size:12px; cursor:pointer; max-width:200px;">
+                    <option value="all" selected>Todos los Conductores</option>
+                </select>
+            </div>
+
+            <!-- Filtro Método de Pago -->
+            <div>
+                <label style="font-size:11px; font-weight:700; color:#94a3b8; display:block; margin-bottom:4px; text-transform:uppercase;">Método de Pago</label>
+                <select id="repFilterPaymentMethod" style="background:#0f172a; border:1px solid #334155; color:#f8fafc; padding:7px 12px; border-radius:8px; font-size:12px; cursor:pointer;">
+                    <option value="all" selected>Todos los Métodos</option>
+                    <option value="cash">Efectivo</option>
+                    <option value="card">Tarjeta</option>
+                    <option value="transfer">Transferencia</option>
+                    <option value="wallet">Billetera / Wallet</option>
+                </select>
+            </div>
+
+            <!-- Botón Aplicar Filtro -->
+            <div>
+                <button type="button" id="btnApplyReportsFilter" style="background:#2563eb; hover:background:#1d4ed8; border:none; color:#fff; padding:7px 16px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                    <i data-lucide="filter" style="width:14px; height:14px;"></i> Aplicar Filtros
+                </button>
+            </div>
+
+            <!-- Rango Actual Badge -->
+            <div style="margin-left:auto; display:flex; align-items:center; gap:6px;">
+                <span id="repCurrentRangeLabel" style="background:#0f172a; border:1px solid #334155; color:#38bdf8; font-size:11px; font-weight:700; padding:6px 12px; border-radius:8px; display:inline-flex; align-items:center; gap:6px;">
+                    <i data-lucide="calendar" style="width:12px; height:12px;"></i>
+                    <span id="repCurrentRangeText">Hoy</span>
+                </span>
+            </div>
+        </div>
+
+        <!-- Fila de Tarjetas KPI Resumen Ejecutivo -->
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:24px;">
+            <!-- KPI 1: Total Viajes -->
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <span style="font-size:11px; font-weight:700; color:#94a3b8; text-transform:uppercase;">Total Servicios</span>
+                    <i data-lucide="car" style="width:18px; height:18px; color:#38bdf8;"></i>
+                </div>
+                <div id="kpiTotalRides" style="font-size:26px; font-weight:800; color:#f8fafc; margin-bottom:6px;">0</div>
+                <div style="display:flex; gap:10px; font-size:11px;">
+                    <span id="kpiCompletedRides" style="color:#10b981; font-weight:600;">0 completados</span>
+                    <span id="kpiCancelledRides" style="color:#ef4444; font-weight:600;">0 cancelados</span>
+                </div>
+            </div>
+
+            <!-- KPI 2: Facturación Bruta (Tarifas) -->
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <span style="font-size:11px; font-weight:700; color:#94a3b8; text-transform:uppercase;">Facturación Bruta</span>
+                    <i data-lucide="dollar-sign" style="width:18px; height:18px; color:#10b981;"></i>
+                </div>
+                <div id="kpiGrossRevenue" style="font-size:26px; font-weight:800; color:#10b981; margin-bottom:6px;">$0.00</div>
+                <div style="font-size:11px; color:#94a3b8;">Monto total cobrado en tarifas</div>
+            </div>
+
+            <!-- KPI 3: Comisión TaxiPro -->
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <span style="font-size:11px; font-weight:700; color:#94a3b8; text-transform:uppercase;">Comisión TaxiPro</span>
+                    <i data-lucide="trending-up" style="width:18px; height:18px; color:#38bdf8;"></i>
+                </div>
+                <div id="kpiPlatformFee" style="font-size:26px; font-weight:800; color:#38bdf8; margin-bottom:6px;">$0.00</div>
+                <div id="kpiPlatformMargin" style="font-size:11px; color:#38bdf8; font-weight:600;">0.0% margen promedio</div>
+            </div>
+
+            <!-- KPI 4: Ganancia Conductores -->
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <span style="font-size:11px; font-weight:700; color:#94a3b8; text-transform:uppercase;">Ganancia Conductores</span>
+                    <i data-lucide="wallet" style="width:18px; height:18px; color:#a855f7;"></i>
+                </div>
+                <div id="kpiDriverEarnings" style="font-size:26px; font-weight:800; color:#a855f7; margin-bottom:6px;">$0.00</div>
+                <div style="font-size:11px; color:#94a3b8;">Liquidado a conductores</div>
+            </div>
+
+            <!-- KPI 5: Ticket Promedio -->
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <span style="font-size:11px; font-weight:700; color:#94a3b8; text-transform:uppercase;">Ticket Promedio</span>
+                    <i data-lucide="receipt" style="width:18px; height:18px; color:#f59e0b;"></i>
+                </div>
+                <div id="kpiAverageTicket" style="font-size:26px; font-weight:800; color:#f59e0b; margin-bottom:6px;">$0.00</div>
+                <div style="font-size:11px; color:#94a3b8;">Por servicio completado</div>
+            </div>
+
+            <!-- KPI 6: Peajes y Espera -->
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <span style="font-size:11px; font-weight:700; color:#94a3b8; text-transform:uppercase;">Peajes / Espera</span>
+                    <i data-lucide="clock" style="width:18px; height:18px; color:#06b6d4;"></i>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:2px; margin-bottom:4px;">
+                    <div style="font-size:16px; font-weight:800; color:#06b6d4;" id="kpiTollsTotal">Peajes: $0.00</div>
+                    <div style="font-size:16px; font-weight:800; color:#38bdf8;" id="kpiWaitingTotal">Espera: $0.00</div>
+                </div>
+                <div id="kpiWaitingMinutes" style="font-size:11px; color:#94a3b8;">0 min facturados</div>
+            </div>
+        </div>
+
+        <!-- Pestañas de Sub-Reportes -->
+        <div style="display:flex; gap:8px; border-bottom:1px solid #1e293b; margin-bottom:20px; overflow-x:auto;">
+            <button type="button" class="rep-tab-btn active" data-reptab="dashboard" style="background:#2563eb; color:#fff; border:none; padding:10px 18px; border-radius:8px 8px 0 0; font-size:13px; font-weight:700; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <i data-lucide="layout-dashboard" style="width:15px; height:15px;"></i> Dashboard General
+            </button>
+            <button type="button" class="rep-tab-btn" data-reptab="rides" style="background:#1e293b; color:#94a3b8; border:none; padding:10px 18px; border-radius:8px 8px 0 0; font-size:13px; font-weight:700; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <i data-lucide="list" style="width:15px; height:15px;"></i> Viajes (<span id="repTabRidesBadge">0</span>)
+            </button>
+            <button type="button" class="rep-tab-btn" data-reptab="financial" style="background:#1e293b; color:#94a3b8; border:none; padding:10px 18px; border-radius:8px 8px 0 0; font-size:13px; font-weight:700; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <i data-lucide="badge-dollar-sign" style="width:15px; height:15px;"></i> Finanzas Detalladas
+            </button>
+            <button type="button" class="rep-tab-btn" data-reptab="drivers" style="background:#1e293b; color:#94a3b8; border:none; padding:10px 18px; border-radius:8px 8px 0 0; font-size:13px; font-weight:700; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <i data-lucide="car" style="width:15px; height:15px;"></i> Conductores (<span id="repTabDriversBadge">0</span>)
+            </button>
+            <button type="button" class="rep-tab-btn" data-reptab="clients" style="background:#1e293b; color:#94a3b8; border:none; padding:10px 18px; border-radius:8px 8px 0 0; font-size:13px; font-weight:700; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <i data-lucide="users" style="width:15px; height:15px;"></i> Clientes (<span id="repTabClientsBadge">0</span>)
+            </button>
+            <button type="button" class="rep-tab-btn" data-reptab="payments" style="background:#1e293b; color:#94a3b8; border:none; padding:10px 18px; border-radius:8px 8px 0 0; font-size:13px; font-weight:700; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <i data-lucide="credit-card" style="width:15px; height:15px;"></i> Métodos de Pago
+            </button>
+        </div>
+
+        <!-- CONTENEDOR DE PANELES -->
+
+        <!-- 1. PANE DASHBOARD GENERAL -->
+        <div class="rep-pane" id="repPaneDashboard" style="display:block;">
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-bottom:24px;">
+                <!-- Distribución Operativa (Completados vs Cancelados) -->
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:20px;">
+                    <h3 style="font-size:14px; font-weight:700; margin:0 0 16px 0; color:#f8fafc; display:flex; align-items:center; gap:8px;">
+                        <i data-lucide="pie-chart" style="color:#38bdf8; width:16px; height:16px;"></i> Eficiencia de Servicios
+                    </h3>
+                    <div style="margin-bottom:14px;">
+                        <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:6px;">
+                            <span style="color:#10b981; font-weight:600;">Tasa de Completados</span>
+                            <span id="repCompletionRate" style="font-weight:700; color:#10b981;">0.0%</span>
+                        </div>
+                        <div style="height:10px; background:#1e293b; border-radius:5px; overflow:hidden;">
+                            <div id="repCompletionBar" style="width:0%; height:100%; background:#10b981; transition:width 0.4s ease;"></div>
+                        </div>
+                    </div>
+                    <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; text-align:center;">
+                        <div style="background:#0f172a; padding:10px; border-radius:8px; border:1px solid #1e293b;">
+                            <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Completados</div>
+                            <div id="dashCountCompleted" style="font-size:18px; font-weight:700; color:#10b981;">0</div>
+                        </div>
+                        <div style="background:#0f172a; padding:10px; border-radius:8px; border:1px solid #1e293b;">
+                            <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Cancelados</div>
+                            <div id="dashCountCancelled" style="font-size:18px; font-weight:700; color:#ef4444;">0</div>
+                        </div>
+                        <div style="background:#0f172a; padding:10px; border-radius:8px; border:1px solid #1e293b;">
+                            <div style="font-size:10px; color:#94a3b8; text-transform:uppercase;">Otros Estados</div>
+                            <div id="dashCountOther" style="font-size:18px; font-weight:700; color:#f59e0b;">0</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Distribución Económica (Base + Distancia/Tiempo + Espera + Peajes) -->
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:20px;">
+                    <h3 style="font-size:14px; font-weight:700; margin:0 0 16px 0; color:#f8fafc; display:flex; align-items:center; gap:8px;">
+                        <i data-lucide="layers" style="color:#10b981; width:16px; height:16px;"></i> Composición de la Facturación
+                    </h3>
+                    <div style="display:flex; flex-direction:column; gap:10px; font-size:12px;">
+                        <div style="display:flex; justify-content:space-between; padding-bottom:6px; border-bottom:1px solid #1e293b;">
+                            <span style="color:#cbd5e1;">Tarifa Base de Arranque</span>
+                            <span id="dashCompBaseFare" style="font-weight:700; color:#f8fafc;">$0.00</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; padding-bottom:6px; border-bottom:1px solid #1e293b;">
+                            <span style="color:#cbd5e1;">Distancia & Tiempo de Recorrido</span>
+                            <span id="dashCompDistanceTime" style="font-weight:700; color:#f8fafc;">$0.00</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; padding-bottom:6px; border-bottom:1px solid #1e293b;">
+                            <span style="color:#cbd5e1;">Tiempo de Espera Facturado</span>
+                            <span id="dashCompWaitFare" style="font-weight:700; color:#38bdf8;">$0.00</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; padding-bottom:6px; border-bottom:1px solid #1e293b;">
+                            <span style="color:#cbd5e1;">Peajes Autorizados</span>
+                            <span id="dashCompTolls" style="font-weight:700; color:#06b6d4;">$0.00</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; padding-top:4px; font-weight:800; font-size:13px;">
+                            <span style="color:#10b981;">Total Facturado</span>
+                            <span id="dashCompGrossTotal" style="color:#10b981;">$0.00</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Top Conductores y Top Clientes -->
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px;">
+                <!-- Top 5 Conductores -->
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:20px;">
+                    <h3 style="font-size:14px; font-weight:700; margin:0 0 14px 0; color:#f8fafc; display:flex; align-items:center; gap:8px;">
+                        <i data-lucide="award" style="color:#f59e0b; width:16px; height:16px;"></i> Top Conductores por Facturación
+                    </h3>
+                    <div id="dashTopDriversList" style="display:flex; flex-direction:column; gap:8px;">
+                        <div style="text-align:center; padding:16px; color:#64748b; font-size:12px;">Cargando conductores...</div>
+                    </div>
+                </div>
+
+                <!-- Top 5 Clientes -->
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:20px;">
+                    <h3 style="font-size:14px; font-weight:700; margin:0 0 14px 0; color:#f8fafc; display:flex; align-items:center; gap:8px;">
+                        <i data-lucide="star" style="color:#a855f7; width:16px; height:16px;"></i> Top Clientes por Frecuencia
+                    </h3>
+                    <div id="dashTopClientsList" style="display:flex; flex-direction:column; gap:8px;">
+                        <div style="text-align:center; padding:16px; color:#64748b; font-size:12px;">Cargando clientes...</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 2. PANE VIAJES (LISTADO PAGINADO) -->
+        <div class="rep-pane" id="repPaneRides" style="display:none;">
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; overflow:hidden;">
+                <!-- Barra de Búsqueda de Viajes -->
+                <div style="padding:14px 18px; border-bottom:1px solid #1e293b; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                    <div style="position:relative; width:300px;">
+                        <i data-lucide="search" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); width:14px; height:14px; color:#64748b;"></i>
+                        <input type="text" id="repRidesSearchInput" placeholder="Buscar por ID, pasajero, teléfono, dirección..." style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:7px 12px 7px 34px; border-radius:8px; font-size:12px;">
+                    </div>
+                    <div style="display:flex; align-items:center; gap:10px;">
+                        <span style="font-size:12px; color:#94a3b8;">Por página:</span>
+                        <select id="repRidesLimitSelect" style="background:#0f172a; border:1px solid #334155; color:#fff; padding:5px 8px; border-radius:6px; font-size:12px;">
+                            <option value="15" selected>15</option>
+                            <option value="25">25</option>
+                            <option value="50">50</option>
+                            <option value="100">100</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Tabla de Viajes -->
+                <div style="overflow-x:auto;">
+                    <table style="width:100%; border-collapse:collapse; text-align:left; font-size:12px;">
+                        <thead>
+                            <tr style="background:#0f172a; border-bottom:1px solid #1e293b; color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;">
+                                <th style="padding:12px 14px;">ID Viaje</th>
+                                <th style="padding:12px 14px;">Fecha / Hora</th>
+                                <th style="padding:12px 14px;">Cliente</th>
+                                <th style="padding:12px 14px;">Conductor</th>
+                                <th style="padding:12px 14px;">Ruta (Origen -> Destino)</th>
+                                <th style="padding:12px 14px; text-align:right;">Tarifa</th>
+                                <th style="padding:12px 14px; text-align:right;">Comisión</th>
+                                <th style="padding:12px 14px; text-align:right;">Ganancia</th>
+                                <th style="padding:12px 14px; text-align:center;">Método</th>
+                                <th style="padding:12px 14px; text-align:center;">Estado</th>
+                            </tr>
+                        </thead>
+                        <tbody id="repRidesTableBody">
+                            <tr>
+                                <td colspan="10" style="text-align:center; padding:32px; color:#64748b;">Cargando listado de viajes...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Controles de Paginación -->
+                <div style="padding:12px 18px; border-top:1px solid #1e293b; display:flex; justify-content:space-between; align-items:center; background:#0f172a;">
+                    <div id="repRidesPaginationInfo" style="font-size:12px; color:#94a3b8;">Mostrando 0 - 0 de 0</div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <button type="button" id="btnRepRidesPrev" style="background:#1e293b; border:1px solid #334155; color:#f8fafc; padding:5px 12px; border-radius:6px; font-size:12px; cursor:pointer;" disabled>&larr; Anterior</button>
+                        <span id="repRidesPageNum" style="font-size:12px; font-weight:700; color:#38bdf8; padding:0 6px;">Pág. 1</span>
+                        <button type="button" id="btnRepRidesNext" style="background:#1e293b; border:1px solid #334155; color:#f8fafc; padding:5px 12px; border-radius:6px; font-size:12px; cursor:pointer;" disabled>Siguiente &rarr;</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 3. PANE FINANZAS DETALLADAS -->
+        <div class="rep-pane" id="repPaneFinancial" style="display:none;">
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-bottom:24px;">
+                <!-- Tarjeta Resumen Financiero Completo -->
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:20px;">
+                    <h3 style="font-size:14px; font-weight:700; margin:0 0 16px 0; color:#f8fafc; display:flex; align-items:center; gap:8px;">
+                        <i data-lucide="calculator" style="color:#10b981; width:16px; height:16px;"></i> Liquidación Global del Período
+                    </h3>
+                    <div style="display:flex; flex-direction:column; gap:12px; font-size:13px;">
+                        <div style="display:flex; justify-content:space-between; padding-bottom:8px; border-bottom:1px solid #1e293b;">
+                            <span style="color:#94a3b8;">Facturación Bruta (Tarifas Totales)</span>
+                            <span id="finGrossRevenue" style="font-weight:700; color:#10b981; font-size:15px;">$0.00</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; padding-bottom:8px; border-bottom:1px solid #1e293b;">
+                            <span style="color:#94a3b8;">(-) Ganancia Neta de Conductores</span>
+                            <span id="finDriverEarnings" style="font-weight:700; color:#a855f7;">$0.00</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; padding-bottom:8px; border-bottom:1px solid #1e293b;">
+                            <span style="color:#94a3b8;">(=) Comisión Neta TaxiPro (Plataforma)</span>
+                            <span id="finPlatformFee" style="font-weight:700; color:#38bdf8; font-size:15px;">$0.00</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; padding-bottom:8px; border-bottom:1px solid #1e293b;">
+                            <span style="color:#94a3b8;">Tiempo de Espera Facturado</span>
+                            <span id="finWaitingTimeRevenue" style="font-weight:700; color:#38bdf8;">$0.00</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; padding-bottom:8px; border-bottom:1px solid #1e293b;">
+                            <span style="color:#94a3b8;">Peajes Cobrados (100% al Conductor)</span>
+                            <span id="finTollsRevenue" style="font-weight:700; color:#06b6d4;">$0.00</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; padding-top:4px;">
+                            <span style="color:#94a3b8;">Tasa Media de Comisión Efectiva</span>
+                            <span id="finEffectiveRate" style="font-weight:700; color:#f59e0b;">0.0%</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Desglose por Días / Período -->
+                <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:20px;">
+                    <h3 style="font-size:14px; font-weight:700; margin:0 0 16px 0; color:#f8fafc; display:flex; align-items:center; gap:8px;">
+                        <i data-lucide="calendar" style="color:#38bdf8; width:16px; height:16px;"></i> Desglose Cronológico
+                    </h3>
+                    <div style="max-height:260px; overflow-y:auto;">
+                        <table style="width:100%; border-collapse:collapse; font-size:12px; text-align:left;">
+                            <thead>
+                                <tr style="background:#0f172a; border-bottom:1px solid #1e293b; color:#94a3b8; font-size:11px;">
+                                    <th style="padding:8px 10px;">Fecha</th>
+                                    <th style="padding:8px 10px; text-align:center;">Viajes</th>
+                                    <th style="padding:8px 10px; text-align:right;">Facturado</th>
+                                    <th style="padding:8px 10px; text-align:right;">Comisión</th>
+                                    <th style="padding:8px 10px; text-align:right;">Conductor</th>
+                                </tr>
+                            </thead>
+                            <tbody id="finTimelineTableBody">
+                                <tr>
+                                    <td colspan="5" style="text-align:center; padding:20px; color:#64748b;">No hay datos en el período seleccionado.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 4. PANE CONDUCTORES -->
+        <div class="rep-pane" id="repPaneDrivers" style="display:none;">
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; overflow:hidden;">
+                <!-- Barra de búsqueda conductores -->
+                <div style="padding:14px 18px; border-bottom:1px solid #1e293b; display:flex; justify-content:space-between; align-items:center;">
+                    <div style="position:relative; width:300px;">
+                        <i data-lucide="search" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); width:14px; height:14px; color:#64748b;"></i>
+                        <input type="text" id="repDriverSearchInput" placeholder="Buscar conductor por nombre o ID..." style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:7px 12px 7px 34px; border-radius:8px; font-size:12px;">
+                    </div>
+                    <span id="repDriversCountLabel" style="font-size:12px; color:#94a3b8;">0 conductores con actividad</span>
+                </div>
+
+                <div style="overflow-x:auto;">
+                    <table style="width:100%; border-collapse:collapse; text-align:left; font-size:12px;">
+                        <thead>
+                            <tr style="background:#0f172a; border-bottom:1px solid #1e293b; color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;">
+                                <th style="padding:12px 14px;">Conductor</th>
+                                <th style="padding:12px 14px; text-align:center;">Total Viajes</th>
+                                <th style="padding:12px 14px; text-align:center;">Completados</th>
+                                <th style="padding:12px 14px; text-align:center;">Cancelados</th>
+                                <th style="padding:12px 14px; text-align:right;">Facturación Total</th>
+                                <th style="padding:12px 14px; text-align:right;">Comisión TaxiPro</th>
+                                <th style="padding:12px 14px; text-align:right;">Ganancia Neta</th>
+                                <th style="padding:12px 14px; text-align:right;">Peajes</th>
+                                <th style="padding:12px 14px; text-align:right;">Espera</th>
+                            </tr>
+                        </thead>
+                        <tbody id="repDriversTableBody">
+                            <tr>
+                                <td colspan="9" style="text-align:center; padding:32px; color:#64748b;">Cargando desempeño de conductores...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 5. PANE CLIENTES -->
+        <div class="rep-pane" id="repPaneClients" style="display:none;">
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; overflow:hidden;">
+                <!-- Barra de búsqueda clientes -->
+                <div style="padding:14px 18px; border-bottom:1px solid #1e293b; display:flex; justify-content:space-between; align-items:center;">
+                    <div style="position:relative; width:300px;">
+                        <i data-lucide="search" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); width:14px; height:14px; color:#64748b;"></i>
+                        <input type="text" id="repClientSearchInput" placeholder="Buscar cliente por nombre o teléfono..." style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:7px 12px 7px 34px; border-radius:8px; font-size:12px;">
+                    </div>
+                    <span id="repClientsCountLabel" style="font-size:12px; color:#94a3b8;">0 clientes registrados en el período</span>
+                </div>
+
+                <div style="overflow-x:auto;">
+                    <table style="width:100%; border-collapse:collapse; text-align:left; font-size:12px;">
+                        <thead>
+                            <tr style="background:#0f172a; border-bottom:1px solid #1e293b; color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;">
+                                <th style="padding:12px 14px;">Cliente</th>
+                                <th style="padding:12px 14px;">Teléfono</th>
+                                <th style="padding:12px 14px; text-align:center;">Total Viajes</th>
+                                <th style="padding:12px 14px; text-align:center;">Completados</th>
+                                <th style="padding:12px 14px; text-align:center;">Cancelados</th>
+                                <th style="padding:12px 14px; text-align:right;">Gasto Total</th>
+                                <th style="padding:12px 14px; text-align:right;">Ticket Promedio</th>
+                                <th style="padding:12px 14px; text-align:center;">Último Servicio</th>
+                            </tr>
+                        </thead>
+                        <tbody id="repClientsTableBody">
+                            <tr>
+                                <td colspan="8" style="text-align:center; padding:32px; color:#64748b;">Cargando actividad de clientes...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 6. PANE MÉTODOS DE PAGO -->
+        <div class="rep-pane" id="repPanePayments" style="display:none;">
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:16px; margin-bottom:24px;" id="repPaymentCardsContainer">
+                <!-- Se poblará dinámicamente con Efectivo, Tarjeta, Transferencia, Wallet -->
+            </div>
+
+            <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; overflow:hidden;">
+                <div style="padding:14px 18px; border-bottom:1px solid #1e293b;">
+                    <h3 style="font-size:14px; font-weight:700; margin:0; color:#f8fafc; display:flex; align-items:center; gap:8px;">
+                        <i data-lucide="table" style="color:#38bdf8; width:16px; height:16px;"></i> Matriz de Pagos y Liquidaciones
+                    </h3>
+                </div>
+                <div style="overflow-x:auto;">
+                    <table style="width:100%; border-collapse:collapse; text-align:left; font-size:12px;">
+                        <thead>
+                            <tr style="background:#0f172a; border-bottom:1px solid #1e293b; color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;">
+                                <th style="padding:12px 14px;">Método de Pago</th>
+                                <th style="padding:12px 14px; text-align:center;">Cantidad de Viajes</th>
+                                <th style="padding:12px 14px; text-align:center;">% del Total</th>
+                                <th style="padding:12px 14px; text-align:right;">Facturación Bruta</th>
+                                <th style="padding:12px 14px; text-align:right;">Comisión Plataforma</th>
+                                <th style="padding:12px 14px; text-align:right;">Ganancia Conductores</th>
+                            </tr>
+                        </thead>
+                        <tbody id="repPaymentsTableBody">
+                            <tr>
+                                <td colspan="6" style="text-align:center; padding:32px; color:#64748b;">Cargando datos de pagos...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================ -->
+    <!-- VISTA 6: GESTIÓN DE USUARIOS Y OPERADORES (FASE 6) -->
+    <!-- ============================================ -->
+    <div class="view-section" id="viewUsers" style="display:none; flex:1; overflow-y:auto; padding:24px 32px; background:#0b0f19; color:#f8fafc;">
+        <!-- Header de la Vista de Usuarios -->
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:24px; flex-wrap:wrap; gap:16px;">
+            <div>
+                <h2 style="font-size:22px; font-weight:700; margin:0 0 6px 0; color:#f8fafc; display:flex; align-items:center; gap:10px;">
+                    <i data-lucide="user-check" style="color:#38bdf8; width:24px; height:24px;"></i> Gestión de Operadores y Usuarios
+                </h2>
+                <p style="font-size:13px; color:#94a3b8; margin:0;">
+                    Administración centralizada de cuentas del personal, roles RBAC y control de acceso del sistema TaxiPro
+                </p>
+            </div>
+            <div style="display:flex; align-items:center; gap:12px;">
+                <span id="userManagementRbacBadge" style="background:rgba(56, 189, 248, 0.15); border:1px solid #38bdf8; color:#38bdf8; font-size:12px; font-weight:700; padding:6px 12px; border-radius:6px; text-transform:uppercase;">
+                    ROL: OPERADOR
+                </span>
+                <button type="button" id="btnOpenCreateUserModal" style="background:#2563eb; color:#ffffff; border:none; padding:8px 16px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:8px; transition:background 0.2s;">
+                    <i data-lucide="user-plus" style="width:16px; height:16px;"></i>
+                    <span>Nuevo Operador</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Barra de Búsqueda y Filtros -->
+        <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:16px; margin-bottom:20px; display:flex; flex-wrap:wrap; gap:12px; align-items:center;">
+            <div style="position:relative; flex:1; min-width:240px;">
+                <i data-lucide="search" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); width:16px; height:16px; color:#64748b;"></i>
+                <input type="text" id="userSearchInput" placeholder="Buscar por nombre o correo electrónico..." style="width:100%; background:#0f172a; border:1px solid #334155; border-radius:8px; padding:9px 12px 9px 36px; color:#f8fafc; font-size:13px; outline:none;">
+            </div>
+
+            <div style="display:flex; align-items:center; gap:8px;">
+                <label style="font-size:12px; color:#94a3b8; font-weight:600;">Rol:</label>
+                <select id="userFilterRole" style="background:#0f172a; border:1px solid #334155; border-radius:8px; padding:8px 12px; color:#f8fafc; font-size:13px; outline:none;">
+                    <option value="all">Todos los Roles</option>
+                    <option value="admin">Administrador (admin)</option>
+                    <option value="dispatcher">Despachador (dispatcher)</option>
+                    <option value="supervisor">Supervisor (supervisor)</option>
+                </select>
+            </div>
+
+            <div style="display:flex; align-items:center; gap:8px;">
+                <label style="font-size:12px; color:#94a3b8; font-weight:600;">Estado:</label>
+                <select id="userFilterStatus" style="background:#0f172a; border:1px solid #334155; border-radius:8px; padding:8px 12px; color:#f8fafc; font-size:13px; outline:none;">
+                    <option value="all">Todos los Estados</option>
+                    <option value="active">Activo</option>
+                    <option value="inactive">Inactivo</option>
+                </select>
+            </div>
+
+            <button type="button" id="btnRefreshUsers" style="background:#1e293b; color:#94a3b8; border:1px solid #334155; padding:8px 14px; border-radius:8px; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                <i data-lucide="refresh-cw" style="width:14px; height:14px;"></i>
+                <span>Actualizar</span>
+            </button>
+        </div>
+
+        <!-- Tabla de Usuarios / Operadores -->
+        <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; overflow:hidden;">
+            <div style="overflow-x:auto;">
+                <table style="width:100%; border-collapse:collapse; text-align:left; font-size:13px;" id="usersTable">
+                    <thead>
+                        <tr style="background:#0f172a; border-bottom:1px solid #1e293b; color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.5px;">
+                            <th style="padding:14px 16px;">Nombre</th>
+                            <th style="padding:14px 16px;">Email</th>
+                            <th style="padding:14px 16px;">Teléfono</th>
+                            <th style="padding:14px 16px; text-align:center;">Rol</th>
+                            <th style="padding:14px 16px; text-align:center;">Estado</th>
+                            <th style="padding:14px 16px;">Fecha Creación</th>
+                            <th style="padding:14px 16px;">Último Acceso</th>
+                            <th style="padding:14px 16px; text-align:center;">Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody id="usersTableBody">
+                        <tr>
+                            <td colspan="8" style="text-align:center; padding:32px; color:#64748b;">Cargando lista de operadores...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <div style="padding:12px 18px; border-top:1px solid #1e293b; display:flex; justify-content:space-between; align-items:center; background:#0f172a;">
+                <div id="usersCountInfo" style="font-size:12px; color:#94a3b8;">Cargando información...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Registrar Nuevo Cliente Manualmente -->
+    <div id="newClientModal" class="modal-overlay hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.8); display:none; align-items:center; justify-content:center; z-index:9999; backdrop-filter:blur(4px);">
+        <div class="modal-content" style="background:#131d31; border:1px solid #334155; border-radius:14px; width:92%; max-width:480px; padding:24px; color:#f8fafc; box-shadow:0 20px 25px -5px rgba(0,0,0,0.6);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; border-bottom:1px solid #1e293b; padding-bottom:12px;">
+                <h3 style="margin:0; font-size:16px; color:#38bdf8; display:flex; align-items:center; gap:8px;">
+                    <i data-lucide="user-plus"></i> Registrar Nuevo Cliente
+                </h3>
+                <button type="button" class="close-new-client-modal" style="background:none; border:none; color:#94a3b8; font-size:22px; cursor:pointer;">&times;</button>
+            </div>
+            <form id="newClientForm" onsubmit="return false;">
+                <div style="display:flex; flex-direction:column; gap:12px;">
+                    <div>
+                        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:4px;">Nombre Completo</label>
+                        <input type="text" id="newClientName" placeholder="Ej: Juan Pérez" required style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:8px 12px; border-radius:8px; font-size:13px;">
+                    </div>
+                    <div>
+                        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:4px;">Teléfono Móvil</label>
+                        <input type="tel" id="newClientPhone" placeholder="Ej: 9735551234" required style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:8px 12px; border-radius:8px; font-size:13px;">
+                    </div>
+                    <div>
+                        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:4px;">Dirección Habitual / Preferida</label>
+                        <input type="text" id="newClientAddress" placeholder="Ej: 120 Main St, Paterson, NJ" style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:8px 12px; border-radius:8px; font-size:13px;">
+                    </div>
+                    <div>
+                        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:4px;">Notas u Observaciones</label>
+                        <textarea id="newClientNotes" rows="2" placeholder="Ej: Cliente frecuente, solicita taxi grande..." style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:8px 12px; border-radius:8px; font-size:13px; resize:vertical;"></textarea>
+                    </div>
+                    <div>
+                        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:4px;">Estado Inicial</label>
+                        <select id="newClientStatus" style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:8px 12px; border-radius:8px; font-size:13px;">
+                            <option value="active">Activo</option>
+                            <option value="vip">VIP / Frecuente</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px; border-top:1px solid #1e293b; padding-top:14px;">
+                    <button type="button" class="close-new-client-modal" style="background:#1e293b; border:1px solid #334155; color:#cbd5e1; padding:8px 16px; border-radius:8px; font-weight:600; font-size:13px; cursor:pointer;">Cancelar</button>
+                    <button type="submit" id="btnSaveNewClient" style="background:#2563eb; border:none; color:#fff; padding:8px 18px; border-radius:8px; font-weight:700; font-size:13px; cursor:pointer;">Guardar Cliente</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal Detalle e Historial del Cliente (Fases 6 y 7) -->
+    <div id="clientDetailModal" class="modal-overlay hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.85); display:none; align-items:center; justify-content:center; z-index:9999; backdrop-filter:blur(4px);">
+        <div class="modal-content" style="background:#131d31; border:1px solid #334155; border-radius:14px; width:92%; max-width:760px; max-height:90vh; overflow-y:auto; padding:24px; color:#f8fafc; box-shadow:0 20px 25px -5px rgba(0,0,0,0.6);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; border-bottom:1px solid #1e293b; padding-bottom:12px;">
+                <div style="display:flex; align-items:center; gap:12px;">
+                    <div style="width:48px; height:48px; border-radius:50%; background:#2563eb; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:bold; font-size:18px;" id="cdAvatar">CL</div>
+                    <div>
+                        <h3 style="margin:0; font-size:18px; color:#f8fafc;" id="cdName">Nombre Cliente</h3>
+                        <p style="margin:2px 0 0; color:#94a3b8; font-size:12px;" id="cdPhone">📞 Teléfono</p>
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <button type="button" id="btnCdCreateRide" style="background:#0284c7; color:#fff; border:none; padding:8px 16px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                        <span>+</span> VIAJE
+                    </button>
+                    <button type="button" id="btnCloseClientDetail" style="background:none; border:none; color:#94a3b8; font-size:24px; cursor:pointer;">&times;</button>
+                </div>
+            </div>
+
+            <!-- Ficha de Datos Personales del Cliente -->
+            <div style="background:#0f172a; padding:14px 16px; border-radius:10px; border:1px solid #1e293b; margin-bottom:16px;">
+                <h4 style="font-size:12px; font-weight:700; color:#38bdf8; text-transform:uppercase; margin:0 0 10px;">📋 Información del Cliente</h4>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; font-size:12px;">
+                    <div><span style="color:#94a3b8;">Email:</span> <strong id="cdEmail" style="color:#f8fafc;">-</strong></div>
+                    <div><span style="color:#94a3b8;">Dirección:</span> <strong id="cdAddress" style="color:#f8fafc;">-</strong></div>
+                    <div><span style="color:#94a3b8;">Ciudad/Estado/ZIP:</span> <strong id="cdCityStateZip" style="color:#f8fafc;">-</strong></div>
+                    <div><span style="color:#94a3b8;">Fecha de Registro:</span> <strong id="cdCreatedAt" style="color:#f8fafc;">-</strong></div>
+                    <div><span style="color:#94a3b8;">Última Carrera:</span> <strong id="cdLastRideDate" style="color:#f8fafc;">-</strong></div>
+                    <div><span style="color:#94a3b8;">Conductor Reciente:</span> <strong id="cdLastDriver" style="color:#f8fafc;">-</strong></div>
+                </div>
+            </div>
+            
+            <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin-bottom:18px;">
+                <div style="background:#0f172a; padding:10px 14px; border-radius:8px; border:1px solid #1e293b;">
+                    <span style="font-size:11px; color:#94a3b8;">Total Carreras</span>
+                    <div style="font-size:18px; font-weight:800; color:#38bdf8;" id="cdTotalRides">0</div>
+                </div>
+                <div style="background:#0f172a; padding:10px 14px; border-radius:8px; border:1px solid #1e293b;">
+                    <span style="font-size:11px; color:#94a3b8;">Gasto Acumulado</span>
+                    <div style="font-size:18px; font-weight:800; color:#10b981;" id="cdTotalSpent">$0.00</div>
+                </div>
+                <div style="background:#0f172a; padding:10px 14px; border-radius:8px; border:1px solid #1e293b;">
+                    <span style="font-size:11px; color:#94a3b8;">Estado Cliente</span>
+                    <div style="font-size:14px; font-weight:700; margin-top:4px;" id="cdStatusBadge"><span style="color:#22c55e;">Activo</span></div>
+                </div>
+            </div>
+
+            <!-- Notas del Operador -->
+            <div style="background:#0f172a; padding:14px; border-radius:10px; border:1px solid #1e293b; margin-bottom:18px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <span style="font-size:12px; font-weight:700; color:#f8fafc; text-transform:uppercase;">📝 Notas Internas de la Central</span>
+                    <button type="button" id="btnSaveClientNotes" style="background:#2563eb; color:#fff; border:none; padding:4px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">Guardar Nota</button>
+                </div>
+                <textarea id="cdNotesText" rows="2" placeholder="Escribe notas sobre preferencias, comportamiento o detalles del cliente..." style="width:100%; background:#131d31; border:1px solid #334155; color:#fff; padding:8px 12px; border-radius:8px; font-size:12px; resize:vertical;"></textarea>
+            </div>
+
+            <!-- Historial de Servicios Realizados (Fase 6) -->
+            <div>
+                <h4 style="font-size:13px; font-weight:700; color:#94a3b8; text-transform:uppercase; margin:0 0 10px;">🕒 Historial de Carreras Realizadas</h4>
+                <div style="overflow-x:auto; background:#0f172a; border-radius:10px; border:1px solid #1e293b;">
+                    <table style="width:100%; border-collapse:collapse; font-size:12px; text-align:left;">
+                        <thead>
+                            <tr style="border-bottom:1px solid #1e293b; color:#94a3b8; font-size:11px; text-transform:uppercase;">
+                                <th style="padding:10px 12px;">Fecha / Hora</th>
+                                <th style="padding:10px 12px;">Origen</th>
+                                <th style="padding:10px 12px;">Destino</th>
+                                <th style="padding:10px 12px;">Conductor / Vehículo</th>
+                                <th style="padding:10px 12px; text-align:right;">Tarifa</th>
+                                <th style="padding:10px 12px; text-align:center;">Estado</th>
+                            </tr>
+                        </thead>
+                        <tbody id="cdRidesTableBody">
+                            <tr>
+                                <td colspan="6" style="text-align:center; padding:18px; color:#64748b;">Cargando historial de carreras...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Driver Profile & Verification Modal (Expediente Completo del Conductor) -->
+    <div id="driverVerificationModal" class="modal-overlay hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.85); display:none; align-items:center; justify-content:center; z-index:9999; backdrop-filter:blur(5px);">
+        <div class="modal-content" style="background:#131d31; border:1px solid #334155; border-radius:14px; width:94%; max-width:820px; max-height:92vh; overflow-y:auto; padding:24px; color:#f8fafc; box-shadow:0 25px 30px -5px rgba(0,0,0,0.7);">
+            <!-- Modal Header -->
+            <div class="modal-header" style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #1e293b; padding-bottom:14px; margin-bottom:16px;">
+                <div style="display:flex; align-items:center; gap:12px;">
+                    <div style="width:48px; height:48px; border-radius:50%; background:#f59e0b; color:#fff; display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:bold;" id="dpAvatar">CO</div>
+                    <div>
+                        <h3 style="margin:0; font-size:18px; font-weight:800; color:#f8fafc; display:flex; align-items:center; gap:8px;" id="dpName">
+                            Nombre del Conductor
+                        </h3>
+                        <p style="margin:2px 0 0; color:#94a3b8; font-size:12px;" id="dpMeta">📞 Teléfono • ✉️ Email • ID: #000</p>
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <span id="dpStatusBadge" style="padding:4px 10px; border-radius:8px; font-size:11px; font-weight:700; background:#f59e0b20; color:#f59e0b; border:1px solid #f59e0b;">EN REVISIÓN</span>
+                    <button type="button" class="btn-icon close-modal" id="btnCloseDriverProfile" style="background:none; border:none; color:#94a3b8; font-size:24px; cursor:pointer;">&times;</button>
+                </div>
+            </div>
+
+            <!-- Navegación Interna por 8 Pestañas del Expediente (Fases 3 y 5) -->
+            <div style="display:flex; gap:6px; border-bottom:1px solid #1e293b; padding-bottom:12px; margin-bottom:18px; overflow-x:auto;">
+                <button type="button" class="dp-tab-btn active" data-dptab="personal" style="padding:6px 12px; border-radius:6px; font-size:12px; font-weight:700; border:none; background:#2563eb; color:#fff; cursor:pointer; white-space:nowrap;">👤 Datos Personales</button>
+                <button type="button" class="dp-tab-btn" data-dptab="vehicle" style="padding:6px 12px; border-radius:6px; font-size:12px; font-weight:600; border:1px solid #334155; background:#1e293b; color:#94a3b8; cursor:pointer; white-space:nowrap;">🚗 Vehículo</button>
+                <button type="button" class="dp-tab-btn" data-dptab="photos" style="padding:6px 12px; border-radius:6px; font-size:12px; font-weight:600; border:1px solid #334155; background:#1e293b; color:#94a3b8; cursor:pointer; white-space:nowrap;">📸 Fotografías</button>
+                <button type="button" class="dp-tab-btn" data-dptab="documents" style="padding:6px 12px; border-radius:6px; font-size:12px; font-weight:600; border:1px solid #334155; background:#1e293b; color:#94a3b8; cursor:pointer; white-space:nowrap;">📄 Documentos</button>
+                <button type="button" class="dp-tab-btn" data-dptab="verification" style="padding:6px 12px; border-radius:6px; font-size:12px; font-weight:600; border:1px solid #334155; background:#1e293b; color:#94a3b8; cursor:pointer; white-space:nowrap;">⚖️ Verificación</button>
+                <button type="button" class="dp-tab-btn" data-dptab="operation" style="padding:6px 12px; border-radius:6px; font-size:12px; font-weight:600; border:1px solid #334155; background:#1e293b; color:#94a3b8; cursor:pointer; white-space:nowrap;">📈 Operación</button>
+                <button type="button" class="dp-tab-btn" data-dptab="history" style="padding:6px 12px; border-radius:6px; font-size:12px; font-weight:600; border:1px solid #334155; background:#1e293b; color:#94a3b8; cursor:pointer; white-space:nowrap;">🕒 Historial</button>
+                <button type="button" class="dp-tab-btn" data-dptab="audit" style="padding:6px 12px; border-radius:6px; font-size:12px; font-weight:600; border:1px solid #334155; background:#1e293b; color:#94a3b8; cursor:pointer; white-space:nowrap;">🛡️ Auditoría</button>
+            </div>
+
+            <!-- Contenido Dinámico de las 8 Pestañas -->
+            <div id="dpTabContent">
+                <!-- Pestaña 1: Datos Personales -->
+                <div id="dpTabPersonal" class="dp-tab-pane">
+                    <div style="display:grid; grid-template-columns:1fr 2fr; gap:18px;">
+                        <div style="text-align:center; background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:16px;">
+                            <div id="dpSelfieContainer" style="margin-bottom:10px;">
+                                <div style="width:120px; height:120px; border-radius:50%; background:#1e293b; margin:0 auto; display:flex; align-items:center; justify-content:center; border:2px solid #334155; overflow:hidden;">
+                                    <span style="color:#64748b; font-size:11px;">Sin selfie</span>
+                                </div>
+                            </div>
+                            <span style="font-size:11px; color:#94a3b8;">Foto / Selfie del Conductor</span>
+                        </div>
+                        <div style="background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:16px;">
+                            <h4 style="margin:0 0 12px; font-size:13px; color:#38bdf8; text-transform:uppercase;">Información del Titular</h4>
+                            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; font-size:12px;">
+                                <div><span style="color:#94a3b8;">Nombre:</span> <strong style="color:#f8fafc;" id="dpFullName">-</strong></div>
+                                <div><span style="color:#94a3b8;">Fecha Nacimiento:</span> <strong style="color:#f8fafc;" id="dpDob">-</strong></div>
+                                <div><span style="color:#94a3b8;">Teléfono:</span> <strong style="color:#f8fafc;" id="dpPhoneVal">-</strong></div>
+                                <div><span style="color:#94a3b8;">Email:</span> <strong style="color:#f8fafc;" id="dpEmailVal">-</strong></div>
+                                <div style="grid-column:1 / -1;"><span style="color:#94a3b8;">Dirección Residencial:</span> <strong style="color:#f8fafc;" id="dpAddressVal">-</strong></div>
+                                <div><span style="color:#94a3b8;">Ciudad:</span> <strong style="color:#f8fafc;" id="dpCityVal">-</strong></div>
+                                <div><span style="color:#94a3b8;">Estado / ZIP:</span> <strong style="color:#f8fafc;" id="dpStateZipVal">-</strong></div>
+                                <div><span style="color:#94a3b8;">SSN / ITIN:</span> <strong style="color:#cbd5e1;" id="dpSsnVal">***-**-****</strong></div>
+                                <div><span style="color:#94a3b8;">Fecha Registro:</span> <strong style="color:#f8fafc;" id="dpRegDateVal">-</strong></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Pestaña 2: Vehículo (Ficha Técnica Completa) -->
+                <div id="dpTabVehicle" class="dp-tab-pane" style="display:none;">
+                    <div style="display:grid; grid-template-columns:1fr 2fr; gap:16px; margin-bottom:16px;">
+                        <!-- Foto Principal del Vehículo -->
+                        <div style="background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:16px; text-align:center;">
+                            <h4 style="margin:0 0 10px; font-size:12px; color:#38bdf8; text-transform:uppercase;">Foto Principal</h4>
+                            <div id="dpVehMainPhoto" style="width:100%; height:150px; background:#131d31; border-radius:8px; border:1px dashed #334155; display:flex; align-items:center; justify-content:center; overflow:hidden; cursor:pointer;">
+                                <span style="color:#64748b; font-size:11px;">Sin foto frontal</span>
+                            </div>
+                            <span style="display:block; margin-top:8px; font-size:11px; color:#94a3b8;">Haz clic para ampliar en HD</span>
+                        </div>
+
+                        <!-- Ficha Técnica -->
+                        <div style="background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:16px;">
+                            <h4 style="margin:0 0 12px; font-size:13px; color:#38bdf8; text-transform:uppercase;">Ficha Técnica del Vehículo</h4>
+                            <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:10px; font-size:12px;">
+                                <div><span style="color:#94a3b8;">Marca y Modelo:</span> <strong style="color:#f8fafc;" id="dpVehMakeModel">-</strong></div>
+                                <div><span style="color:#94a3b8;">Año:</span> <strong style="color:#f8fafc;" id="dpVehYear">-</strong></div>
+                                <div><span style="color:#94a3b8;">Color:</span> <strong style="color:#f8fafc;" id="dpVehColor">-</strong></div>
+                                <div><span style="color:#94a3b8;">Placa:</span> <strong style="color:#f59e0b;" id="dpVehPlate">-</strong></div>
+                                <div><span style="color:#94a3b8;">Estado Placa:</span> <strong style="color:#f8fafc;" id="dpVehPlateState">-</strong></div>
+                                <div><span style="color:#94a3b8;">Número VIN:</span> <strong style="color:#38bdf8; letter-spacing:0.5px;" id="dpVehVin">-</strong></div>
+                                <div><span style="color:#94a3b8;">Tipo:</span> <strong style="color:#f8fafc;" id="dpVehType">Sedan</strong></div>
+                                <div><span style="color:#94a3b8;">Capacidad:</span> <strong style="color:#f8fafc;" id="dpVehCapacity">4 Pasajeros</strong></div>
+                                <div><span style="color:#94a3b8;">Puertas:</span> <strong style="color:#f8fafc;" id="dpVehDoors">4</strong></div>
+                                <div><span style="color:#94a3b8;">Combustible:</span> <strong style="color:#f8fafc;" id="dpVehFuel">Gasolina</strong></div>
+                                <div style="grid-column:1 / -1;"><span style="color:#94a3b8;">Estado Verificación:</span> <span id="dpVehVerifBadge" style="font-weight:700; padding:2px 8px; border-radius:4px; font-size:11px; background:#f59e0b20; color:#f59e0b;">Pendiente</span></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Pestaña 3: Fotografías de Inspección (4 Ángulos) -->
+                <div id="dpTabPhotos" class="dp-tab-pane" style="display:none;">
+                    <div style="background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:16px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                            <h4 style="margin:0; font-size:13px; color:#38bdf8; text-transform:uppercase;">📸 Inspección del Vehículo (4 Ángulos Oficiales)</h4>
+                            <span style="font-size:11px; color:#94a3b8;">Toca cualquier imagen para abrir visor HD</span>
+                        </div>
+                        <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px;" id="dpVehPhotosGallery">
+                            <!-- Fotos renderizadas dinámicamente -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Pestaña 4: Documentos Oficiales -->
+                <div id="dpTabDocuments" class="dp-tab-pane" style="display:none;">
+                    <div style="background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:16px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                            <h4 style="margin:0; font-size:13px; color:#38bdf8; text-transform:uppercase;">Documentación Legal y Vehicular</h4>
+                            <span id="dpDocsPercentage" style="font-size:12px; font-weight:700; color:#22c55e;">100% Completado</span>
+                        </div>
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;" id="dpDocsGrid">
+                            <!-- Tarjetas de documentos renderizadas dinámicamente -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Pestaña 5: Verificación Administrativa -->
+                <div id="dpTabVerification" class="dp-tab-pane" style="display:none;">
+                    <div style="background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:16px; margin-bottom:14px;">
+                        <h4 style="margin:0 0 10px; font-size:13px; color:#38bdf8; text-transform:uppercase;">Dictamen de Verificación</h4>
+                        <p style="font-size:12px; color:#94a3b8; margin:0 0 12px;">Selecciona el estado administrativo del conductor e ingresa las observaciones correspondientes.</p>
+                        
+                        <div style="margin-bottom:12px;">
+                            <label style="display:block; font-size:12px; color:#cbd5e1; margin-bottom:6px; font-weight:600;">Estado de Verificación:</label>
+                            <select id="dpStatusSelect" style="width:100%; padding:8px 12px; background:#131d31; border:1px solid #334155; color:#fff; border-radius:8px; font-size:13px;">
+                                <option value="pending">🟡 Pendiente de Revisión</option>
+                                <option value="under_review">🟡 En Revisión por Central</option>
+                                <option value="missing_docs">🟠 Documentación Requerida / Faltante</option>
+                                <option value="approved">🟢 Aprobado para Operar</option>
+                                <option value="rejected">🔴 Solicitud Rechazada</option>
+                                <option value="suspended">⏸️ Cuenta Suspendida Temporalmente</option>
+                                <option value="blocked">🚫 Acceso Bloqueado</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label style="display:block; font-size:12px; color:#cbd5e1; margin-bottom:6px; font-weight:600;">Observaciones de la Central (visibles para el conductor):</label>
+                            <textarea id="dpObservationsInput" rows="3" placeholder="Detalla los motivos, documentos faltantes o aclaraciones para el conductor..." style="width:100%; background:#131d31; border:1px solid #334155; color:#fff; padding:8px 12px; border-radius:8px; font-size:12px; resize:vertical;"></textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Pestaña 6: Operación y Carreras -->
+                <div id="dpTabOperation" class="dp-tab-pane" style="display:none;">
+                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px;">
+                        <div style="background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:14px;">
+                            <span style="color:#94a3b8; font-size:11px;">Estado en Vivo</span>
+                            <div style="font-size:16px; font-weight:700; margin-top:4px;" id="dpOpLiveStatus">Desconectado</div>
+                        </div>
+                        <div style="background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:14px;">
+                            <span style="color:#94a3b8; font-size:11px;">Carreras Completadas</span>
+                            <div style="font-size:18px; font-weight:800; color:#38bdf8; margin-top:4px;" id="dpOpTotalRides">0</div>
+                        </div>
+                        <div style="background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:14px;">
+                            <span style="color:#94a3b8; font-size:11px;">Ganancias Generadas</span>
+                            <div style="font-size:18px; font-weight:800; color:#10b981; margin-top:4px;" id="dpOpTotalEarnings">$0.00</div>
+                        </div>
+                        <div style="background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:14px;">
+                            <span style="color:#94a3b8; font-size:11px;">Última Telemetría GPS</span>
+                            <div style="font-size:12px; font-weight:600; color:#f8fafc; margin-top:4px;" id="dpOpLastGps">No disponible</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Pestaña 7: Historial Administrativo -->
+                <div id="dpTabHistory" class="dp-tab-pane" style="display:none;">
+                    <div style="background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:16px;">
+                        <h4 style="margin:0 0 12px; font-size:13px; color:#38bdf8; text-transform:uppercase;">📜 Historial Cronológico de Cambios y Documentos</h4>
+                        <div style="max-height:280px; overflow-y:auto;">
+                            <table style="width:100%; border-collapse:collapse; font-size:12px; text-align:left;">
+                                <thead>
+                                    <tr style="border-bottom:1px solid #334155; color:#94a3b8; font-size:11px;">
+                                        <th style="padding:6px 8px;">Fecha/Hora</th>
+                                        <th style="padding:6px 8px;">Evento</th>
+                                        <th style="padding:6px 8px;">Estado</th>
+                                        <th style="padding:6px 8px;">Responsable</th>
+                                        <th style="padding:6px 8px;">Observaciones</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="dpHistoryTableBody">
+                                    <tr><td colspan="5" style="text-align:center; padding:16px; color:#64748b;">Sin historial registrado</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Pestaña 8: Auditoría RBAC -->
+                <div id="dpTabAudit" class="dp-tab-pane" style="display:none;">
+                    <div style="background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:16px;">
+                        <h4 style="margin:0 0 12px; font-size:13px; color:#38bdf8; text-transform:uppercase;">🛡️ Registro Inmutable de Auditoría</h4>
+                        <div style="max-height:280px; overflow-y:auto;">
+                            <table style="width:100%; border-collapse:collapse; font-size:12px; text-align:left;">
+                                <thead>
+                                    <tr style="border-bottom:1px solid #334155; color:#94a3b8; font-size:11px;">
+                                        <th style="padding:6px 8px;">Fecha/Hora</th>
+                                        <th style="padding:6px 8px;">Acción</th>
+                                        <th style="padding:6px 8px;">Actor</th>
+                                        <th style="padding:6px 8px;">Rol</th>
+                                        <th style="padding:6px 8px;">Detalles</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="dpAuditTableBody">
+                                    <tr><td colspan="5" style="text-align:center; padding:16px; color:#64748b;">Cargando registros de auditoría...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Footer: Barra de Acciones Administrativas RBAC -->
+            <div class="modal-footer" style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid #1e293b; padding-top:16px; margin-top:20px; flex-wrap:wrap; gap:10px;">
+                <div style="display:flex; gap:8px;">
+                    <button type="button" id="btnActionSuspend" class="btn" style="background:#1e293b; color:#fb923c; border:1px solid #fb923c40; padding:8px 14px; border-radius:8px; font-size:12px; font-weight:600; cursor:pointer;">⏸️ Suspender</button>
+                    <button type="button" id="btnActionBlock" class="btn" style="background:#1e293b; color:#ef4444; border:1px solid #ef444440; padding:8px 14px; border-radius:8px; font-size:12px; font-weight:600; cursor:pointer;">🚫 Bloquear</button>
+                    <button type="button" id="btnActionMissingDocs" class="btn" style="background:#1e293b; color:#f59e0b; border:1px solid #f59e0b40; padding:8px 14px; border-radius:8px; font-size:12px; font-weight:600; cursor:pointer;">🟠 Solicitar Documentación</button>
+                </div>
+                <div style="display:flex; gap:10px;">
+                    <button type="button" id="btnActionReject" class="btn" style="background:#27272a; color:#f87171; border:1px solid #ef444440; padding:8px 16px; border-radius:8px; font-weight:700; font-size:12px; cursor:pointer;">Rechazar</button>
+                    <button type="button" id="btnActionUnderReview" class="btn" style="background:#1e293b; color:#38bdf8; border:1px solid #38bdf840; padding:8px 16px; border-radius:8px; font-weight:700; font-size:12px; cursor:pointer;">🟡 En Revisión</button>
+                    <button type="button" id="btnActionApprove" class="btn" style="background:#10b981; color:#fff; border:none; padding:8px 20px; border-radius:8px; font-weight:700; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:6px;">
+                        <span>✓ Aprobar y Activar</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Visor de Imágenes en Alta Definición (HD Lightbox) (Fase 3) -->
+    <div id="imageLightboxModal" class="modal-overlay hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.92); display:none; align-items:center; justify-content:center; z-index:10000; backdrop-filter:blur(8px);">
+        <div style="position:relative; max-width:92vw; max-height:92vh; display:flex; flex-direction:column; align-items:center; justify-content:center;">
+            <button type="button" id="btnCloseLightbox" style="position:absolute; top:-40px; right:0; background:none; border:none; color:#f8fafc; font-size:32px; cursor:pointer; line-height:1;">&times;</button>
+            <img id="lightboxImage" src="" alt="Vista previa HD" style="max-width:90vw; max-height:80vh; object-fit:contain; border-radius:8px; box-shadow:0 25px 50px -12px rgba(0,0,0,0.8); border:1px solid #334155;">
+            <div style="margin-top:12px; display:flex; justify-content:space-between; align-items:center; width:100%; color:#cbd5e1; font-size:13px;">
+                <span id="lightboxCaption" style="font-weight:600;">Fotografía del Vehículo / Documento</span>
+                <a id="lightboxOriginalLink" href="#" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; text-decoration:none; display:flex; align-items:center; gap:4px; font-weight:600;">
+                    <span>↗ Abrir Original HD</span>
+                </a>
             </div>
         </div>
     </div>
@@ -675,6 +2140,170 @@
         </div>
     </div>
 
+    <!-- Modal Agregar / Editar Peaje (Fase 4) -->
+    <div id="tollModal" class="modal-overlay hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.8); display:none; align-items:center; justify-content:center; z-index:9999; backdrop-filter:blur(4px);">
+        <div class="modal-content" style="background:#131d31; border:1px solid #334155; border-radius:14px; width:92%; max-width:440px; padding:24px; color:#f8fafc; box-shadow:0 20px 25px -5px rgba(0,0,0,0.6);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; border-bottom:1px solid #1e293b; padding-bottom:12px;">
+                <h3 id="tollModalTitle" style="margin:0; font-size:16px; color:#38bdf8; display:flex; align-items:center; gap:8px;">
+                    <i data-lucide="milestone"></i> Agregar Peaje Predefinido
+                </h3>
+                <button type="button" class="close-toll-modal" style="background:none; border:none; color:#94a3b8; font-size:22px; cursor:pointer;">&times;</button>
+            </div>
+            <form id="tollForm" onsubmit="return false;">
+                <input type="hidden" id="tollFormId">
+                <div style="display:flex; flex-direction:column; gap:14px; margin-bottom:20px;">
+                    <div>
+                        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:4px;">Nombre del Peaje</label>
+                        <input type="text" id="tollFormName" placeholder="Ej: Lincoln Tunnel" required style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:10px 12px; border-radius:8px; font-size:13px;">
+                    </div>
+                    <div>
+                        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:4px;">Monto Oficial ($)</label>
+                        <input type="number" step="0.01" min="0" id="tollFormAmount" placeholder="Ej: 5.50" required style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:10px 12px; border-radius:8px; font-size:13px;">
+                    </div>
+                    <div>
+                        <label style="font-size:12px; color:#94a3b8; display:block; margin-bottom:4px;">Estado</label>
+                        <select id="tollFormActive" style="width:100%; background:#0f172a; border:1px solid #334155; color:#fff; padding:10px 12px; border-radius:8px; font-size:13px;">
+                            <option value="true">Activo (Disponible en Central)</option>
+                            <option value="false">Inactivo (Deshabilitado)</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:8px;">
+                    <button type="button" class="close-toll-modal" style="background:#1e293b; color:#94a3b8; border:1px solid #334155; padding:8px 16px; border-radius:8px; font-size:13px; cursor:pointer;">Cancelar</button>
+                    <button type="submit" id="btnSaveToll" style="background:#2563eb; color:#fff; border:none; padding:8px 16px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer;">Guardar Peaje</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal Confirmación Cambios Críticos de Configuración (Fase 4) -->
+    <div id="configConfirmModal" class="modal-overlay hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.8); display:none; align-items:center; justify-content:center; z-index:10000; backdrop-filter:blur(4px);">
+        <div class="modal-content" style="background:#131d31; border:1px solid #334155; border-radius:14px; width:92%; max-width:440px; padding:24px; color:#f8fafc; box-shadow:0 25px 50px -12px rgba(0,0,0,0.7);">
+            <div style="display:flex; align-items:center; gap:12px; margin-bottom:16px;">
+                <div style="width:40px; height:40px; border-radius:50%; background:rgba(239, 68, 68, 0.15); display:flex; align-items:center; justify-content:center; color:#ef4444; flex-shrink:0;">
+                    <i data-lucide="alert-triangle" style="width:22px; height:22px;"></i>
+                </div>
+                <div>
+                    <h3 style="margin:0; font-size:16px; color:#f8fafc;">Confirmar Modificación Crítica</h3>
+                    <p style="margin:2px 0 0 0; font-size:12px; color:#94a3b8;">Parámetros Económicos y Operativos</p>
+                </div>
+            </div>
+            <p id="configConfirmMessage" style="font-size:13px; line-height:1.5; color:#cbd5e1; margin-bottom:20px;">
+                ¿Confirmas guardar los cambios aplicados en la configuración del sistema?
+            </p>
+            <div style="display:flex; justify-content:flex-end; gap:8px;">
+                <button type="button" id="btnCancelConfigConfirm" style="background:#1e293b; color:#94a3b8; border:1px solid #334155; padding:8px 16px; border-radius:8px; font-size:13px; cursor:pointer;">Cancelar</button>
+                <button type="button" id="btnAcceptConfigConfirm" style="background:#ef4444; color:#fff; border:none; padding:8px 18px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer;">Confirmar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Formulario de Operador (Crear / Editar) -->
+    <div id="modalUserForm" class="modal-overlay hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.8); display:none; align-items:center; justify-content:center; z-index:10000; backdrop-filter:blur(4px);">
+        <div class="modal-content" style="background:#131d31; border:1px solid #334155; border-radius:14px; width:92%; max-width:480px; padding:24px; color:#f8fafc; box-shadow:0 25px 50px -12px rgba(0,0,0,0.7);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px;">
+                <h3 id="modalUserFormTitle" style="margin:0; font-size:16px; color:#f8fafc; display:flex; align-items:center; gap:8px;">
+                    <i data-lucide="user-plus" style="color:#38bdf8; width:18px; height:18px;"></i>
+                    <span>Nuevo Operador</span>
+                </h3>
+                <button type="button" id="btnCloseUserFormModal" style="background:none; border:none; color:#94a3b8; font-size:18px; cursor:pointer;">&times;</button>
+            </div>
+            <form id="userForm" style="display:flex; flex-direction:column; gap:14px;">
+                <input type="hidden" id="userFormUid">
+                <div>
+                    <label style="display:block; font-size:12px; color:#94a3b8; margin-bottom:5px; font-weight:600;">Nombre Completo *</label>
+                    <input type="text" id="userFormName" required placeholder="Ej: Carlos Méndez" style="width:100%; background:#0f172a; border:1px solid #334155; border-radius:8px; padding:8px 12px; color:#f8fafc; font-size:13px; outline:none;">
+                </div>
+                <div>
+                    <label style="display:block; font-size:12px; color:#94a3b8; margin-bottom:5px; font-weight:600;">Correo Electrónico *</label>
+                    <input type="email" id="userFormEmail" required placeholder="correo@taxipro.com" style="width:100%; background:#0f172a; border:1px solid #334155; border-radius:8px; padding:8px 12px; color:#f8fafc; font-size:13px; outline:none;">
+                </div>
+                <div>
+                    <label style="display:block; font-size:12px; color:#94a3b8; margin-bottom:5px; font-weight:600;">Teléfono</label>
+                    <input type="tel" id="userFormPhone" placeholder="+18095551234" style="width:100%; background:#0f172a; border:1px solid #334155; border-radius:8px; padding:8px 12px; color:#f8fafc; font-size:13px; outline:none;">
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+                    <div>
+                        <label style="display:block; font-size:12px; color:#94a3b8; margin-bottom:5px; font-weight:600;">Rol Asignado *</label>
+                        <select id="userFormRole" required style="width:100%; background:#0f172a; border:1px solid #334155; border-radius:8px; padding:8px 12px; color:#f8fafc; font-size:13px; outline:none;">
+                            <option value="dispatcher">Despachador</option>
+                            <option value="supervisor">Supervisor</option>
+                            <option value="admin">Administrador</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:12px; color:#94a3b8; margin-bottom:5px; font-weight:600;">Estado Inicial</label>
+                        <select id="userFormStatus" style="width:100%; background:#0f172a; border:1px solid #334155; border-radius:8px; padding:8px 12px; color:#f8fafc; font-size:13px; outline:none;">
+                            <option value="active">Activo</option>
+                            <option value="inactive">Inactivo</option>
+                        </select>
+                    </div>
+                </div>
+                <div id="userFormPasswordContainer">
+                    <label style="display:block; font-size:12px; color:#94a3b8; margin-bottom:5px; font-weight:600;">Contraseña Inicial (Opcional)</label>
+                    <input type="password" id="userFormPassword" placeholder="Mínimo 6 caracteres" style="width:100%; background:#0f172a; border:1px solid #334155; border-radius:8px; padding:8px 12px; color:#f8fafc; font-size:13px; outline:none;">
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px;">
+                    <button type="button" id="btnCancelUserForm" style="background:#1e293b; color:#94a3b8; border:1px solid #334155; padding:8px 16px; border-radius:8px; font-size:13px; cursor:pointer;">Cancelar</button>
+                    <button type="submit" id="btnSaveUserForm" style="background:#2563eb; color:#fff; border:none; padding:8px 18px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer;">Guardar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Modal Cambio Rápido de Rol -->
+    <div id="modalChangeRole" class="modal-overlay hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.8); display:none; align-items:center; justify-content:center; z-index:10000; backdrop-filter:blur(4px);">
+        <div class="modal-content" style="background:#131d31; border:1px solid #334155; border-radius:14px; width:92%; max-width:440px; padding:24px; color:#f8fafc; box-shadow:0 25px 50px -12px rgba(0,0,0,0.7);">
+            <div style="display:flex; align-items:center; gap:12px; margin-bottom:16px;">
+                <div style="width:40px; height:40px; border-radius:50%; background:rgba(56, 189, 248, 0.15); display:flex; align-items:center; justify-content:center; color:#38bdf8; flex-shrink:0;">
+                    <i data-lucide="shield" style="width:20px; height:20px;"></i>
+                </div>
+                <div>
+                    <h3 style="margin:0; font-size:16px; color:#f8fafc;">Cambiar Rol de Usuario</h3>
+                    <p id="changeRoleUserLabel" style="margin:2px 0 0 0; font-size:12px; color:#94a3b8;">Usuario</p>
+                </div>
+            </div>
+            <div style="margin-bottom:16px;">
+                <label style="display:block; font-size:12px; color:#94a3b8; margin-bottom:6px; font-weight:600;">Seleccionar Nuevo Rol:</label>
+                <select id="selectNewRole" style="width:100%; background:#0f172a; border:1px solid #334155; border-radius:8px; padding:9px 12px; color:#f8fafc; font-size:13px; outline:none;">
+                    <option value="dispatcher">Despachador (dispatcher)</option>
+                    <option value="supervisor">Supervisor (supervisor)</option>
+                    <option value="admin">Administrador (admin)</option>
+                </select>
+            </div>
+            <p style="font-size:12px; color:#f59e0b; background:rgba(245, 158, 11, 0.1); border:1px solid rgba(245, 158, 11, 0.2); padding:8px 12px; border-radius:6px; margin-bottom:18px;">
+                <i data-lucide="info" style="width:14px; height:14px; display:inline; vertical-align:middle; margin-right:4px;"></i>
+                Esta acción modificará los privilegios efectivos de acceso del operador y quedará registrada en la auditoría inmutable.
+            </p>
+            <div style="display:flex; justify-content:flex-end; gap:8px;">
+                <button type="button" id="btnCancelChangeRole" style="background:#1e293b; color:#94a3b8; border:1px solid #334155; padding:8px 16px; border-radius:8px; font-size:13px; cursor:pointer;">Cancelar</button>
+                <button type="button" id="btnConfirmChangeRole" style="background:#38bdf8; color:#0f172a; border:none; padding:8px 18px; border-radius:8px; font-size:13px; font-weight:700; cursor:pointer;">Aplicar Rol</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Confirmación Activar / Desactivar Usuario -->
+    <div id="modalConfirmUserStatus" class="modal-overlay hidden" style="position:fixed; inset:0; background:rgba(0,0,0,0.8); display:none; align-items:center; justify-content:center; z-index:10000; backdrop-filter:blur(4px);">
+        <div class="modal-content" style="background:#131d31; border:1px solid #334155; border-radius:14px; width:92%; max-width:440px; padding:24px; color:#f8fafc; box-shadow:0 25px 50px -12px rgba(0,0,0,0.7);">
+            <div style="display:flex; align-items:center; gap:12px; margin-bottom:16px;">
+                <div id="confirmStatusIconBox" style="width:40px; height:40px; border-radius:50%; background:rgba(239, 68, 68, 0.15); display:flex; align-items:center; justify-content:center; color:#ef4444; flex-shrink:0;">
+                    <i data-lucide="alert-circle" style="width:22px; height:22px;"></i>
+                </div>
+                <div>
+                    <h3 id="confirmStatusTitle" style="margin:0; font-size:16px; color:#f8fafc;">Confirmar Acción</h3>
+                    <p id="confirmStatusUserLabel" style="margin:2px 0 0 0; font-size:12px; color:#94a3b8;">Usuario</p>
+                </div>
+            </div>
+            <p id="confirmStatusMessage" style="font-size:13px; line-height:1.5; color:#cbd5e1; margin-bottom:20px;">
+                ¿Confirmas cambiar el estado de este operador?
+            </p>
+            <div style="display:flex; justify-content:flex-end; gap:8px;">
+                <button type="button" id="btnCancelUserStatus" style="background:#1e293b; color:#94a3b8; border:1px solid #334155; padding:8px 16px; border-radius:8px; font-size:13px; cursor:pointer;">Cancelar</button>
+                <button type="button" id="btnAcceptUserStatus" style="background:#ef4444; color:#fff; border:none; padding:8px 18px; border-radius:8px; font-size:13px; font-weight:600; cursor:pointer;">Confirmar</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast Notifications -->
     <div id="toastContainer" class="toast-container"></div>
 
@@ -682,7 +2311,7 @@
     <audio id="notificationSound" src="dispatch/sounds/notification.mp3"></audio>
 
     <script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
-    <script type="module" src="dispatch/js/dispatch-v2.js?v=2.5.1"></script>
+    <script type="module" src="dispatch/js/dispatch-v2.js?v=2.6.0"></script>
     <script>
         // Initialize Lucide icons after page load
         document.addEventListener('DOMContentLoaded', () => {

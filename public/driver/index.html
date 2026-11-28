@@ -10,6 +10,7 @@
     <title>TaxiPro Driver</title>
     <link rel="stylesheet" href="/driver/css/driver.css">
     <link rel="stylesheet" href="/driver/css/driver-auth.css">
+    <link rel="stylesheet" href="/driver/css/driver-uber.css">
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
     <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDmJ7N82IYjNAY1Uq5d4pLno8kvxheUn5Y&libraries=places"></script>
@@ -51,42 +52,107 @@
                     </button>
                 </div>
 
-                <!-- Registration Form (Hidden initially) -->
-                <form id="registrationForm" class="login-form hidden">
-                    <h3 style="margin-bottom: 1.5rem; color: var(--text-primary);">Completa tu Registro</h3>
+                <!-- Registration Form (Hidden initially) - Multi-Step Wizard -->
+                <form id="registrationForm" class="login-form reg-wizard hidden" novalidate>
+                    <div class="wizard-header">
+                        <div class="wizard-title-row">
+                            <div>
+                                <span class="wizard-badge" id="wizardStepBadge">Paso 1 de 4</span>
+                                <h3 class="wizard-title" id="wizardStepTitle">Datos Personales</h3>
+                            </div>
+                            <div class="wizard-step-icon" id="wizardStepIcon">
+                                <i data-lucide="user"></i>
+                            </div>
+                        </div>
+                        <p class="wizard-subtitle" id="wizardStepSubtitle">Completa tu información básica para crear tu perfil de conductor.</p>
 
-                    <div class="form-section">
-                        <h4>Datos Personales</h4>
-                        <div class="form-group">
-                            <label>Nombre Completo</label>
-                            <input type="text" id="regName" required readonly style="background: #f3f4f6;">
+                        <!-- Progress Bar -->
+                        <div class="wizard-progress-track">
+                            <div class="wizard-progress-fill" id="wizardProgressFill" style="width: 25%;"></div>
                         </div>
-                        <div class="form-group">
-                            <label>Email</label>
-                            <input type="email" id="regEmail" required readonly style="background: #f3f4f6;">
-                        </div>
-                        <div class="form-group">
-                            <label>Teléfono</label>
-                            <input type="tel" id="regPhone" placeholder="Ej: +52 55 1234 5678" required>
-                        </div>
-                        <div class="form-group">
-                            <label>Dirección</label>
-                            <input type="text" id="regAddress" placeholder="Tu dirección completa" required>
+
+                        <!-- Stepper Indicators -->
+                        <div class="wizard-steps-nav" id="wizardStepsNav">
+                            <button type="button" class="wizard-step-dot active" data-step="1">
+                                <span class="dot-num">1</span>
+                                <span class="dot-label">Personal</span>
+                            </button>
+                            <button type="button" class="wizard-step-dot" data-step="2">
+                                <span class="dot-num">2</span>
+                                <span class="dot-label">Vehículo</span>
+                            </button>
+                            <button type="button" class="wizard-step-dot" data-step="3">
+                                <span class="dot-num">3</span>
+                                <span class="dot-label">Fotos</span>
+                            </button>
+                            <button type="button" class="wizard-step-dot" data-step="4">
+                                <span class="dot-num">4</span>
+                                <span class="dot-label">Documentos</span>
+                            </button>
                         </div>
                     </div>
 
-                    <div class="form-section">
-                        <h4>Datos del Vehículo</h4>
+                    <!-- Inline Validation Alert -->
+                    <div id="wizardErrorBanner" class="wizard-error-banner hidden">
+                        <i data-lucide="alert-circle"></i>
+                        <span id="wizardErrorText">Por favor completa los campos obligatorios.</span>
+                    </div>
+
+                    <!-- PASO 1: DATOS PERSONALES -->
+                    <div class="form-section wizard-step active" data-step="1">
+                        <div class="form-group">
+                            <label>Nombre Completo</label>
+                            <input type="text" id="regName" required readonly class="input-readonly">
+                        </div>
+                        <div class="form-group">
+                            <label>Email</label>
+                            <input type="email" id="regEmail" required readonly class="input-readonly">
+                        </div>
                         <div class="two-col">
                             <div class="form-group">
-                                <label>Marca</label>
+                                <label>Teléfono Móvil *</label>
+                                <input type="tel" id="regPhone" placeholder="Ej: 9735551234" required>
+                            </div>
+                            <div class="form-group">
+                                <label>Fecha de Nacimiento *</label>
+                                <input type="date" id="regDob" required>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>Dirección Residencial *</label>
+                            <input type="text" id="regAddress" placeholder="Dirección completa (Calle y Número)" required>
+                        </div>
+                        <div class="two-col">
+                            <div class="form-group">
+                                <label>Ciudad *</label>
+                                <input type="text" id="regCity" placeholder="Ej: Paterson" required>
+                            </div>
+                            <div class="form-group">
+                                <label>Estado / ZIP *</label>
+                                <div class="state-zip-row">
+                                    <input type="text" id="regState" placeholder="NJ" value="NJ" class="input-state" required>
+                                    <input type="text" id="regZip" placeholder="07501" class="input-zip" required>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>SSN / ITIN (Últimos 4 dígitos o completo) *</label>
+                            <input type="text" id="regSsn" placeholder="XXX-XX-1234" required>
+                        </div>
+                    </div>
+
+                    <!-- PASO 2: DATOS DEL VEHÍCULO -->
+                    <div class="form-section wizard-step" data-step="2">
+                        <div class="two-col">
+                            <div class="form-group">
+                                <label>Marca *</label>
                                 <select id="regBrand" required class="form-select">
                                     <option value="">Selecciona Marca</option>
                                     <!-- Llenado dinámicamente -->
                                 </select>
                             </div>
                             <div class="form-group">
-                                <label>Modelo</label>
+                                <label>Modelo *</label>
                                 <select id="regModel" required disabled class="form-select">
                                     <option value="">Selecciona Marca primero</option>
                                 </select>
@@ -94,14 +160,14 @@
                         </div>
                         <div class="two-col">
                             <div class="form-group">
-                                <label>Año</label>
+                                <label>Año *</label>
                                 <select id="regYear" required class="form-select">
                                     <option value="">Selecciona Año</option>
                                     <!-- Llenado dinámicamente 2015-2026 -->
                                 </select>
                             </div>
                             <div class="form-group">
-                                <label>Color</label>
+                                <label>Color *</label>
                                 <select id="regColor" required class="form-select">
                                     <option value="">Selecciona Color</option>
                                     <option value="Blanco">Blanco</option>
@@ -119,93 +185,596 @@
                                 </select>
                             </div>
                         </div>
-                        <div class="form-group">
-                            <label>Placa</label>
-                            <input type="text" id="regPlate" placeholder="ABC-123" required>
+                        <div class="two-col">
+                            <div class="form-group">
+                                <label>Placa *</label>
+                                <input type="text" id="regPlate" placeholder="Ej: TX-1234" required>
+                            </div>
+                            <div class="form-group">
+                                <label>Estado Placa *</label>
+                                <input type="text" id="regPlateState" value="NJ" placeholder="NJ" required>
+                            </div>
+                        </div>
+                        <div class="two-col">
+                            <div class="form-group">
+                                <label>Número VIN (17 dígitos)</label>
+                                <input type="text" id="regVin" placeholder="1HGCR2F83HA000000" maxlength="17" style="text-transform:uppercase;">
+                            </div>
+                            <div class="form-group">
+                                <label>Tipo de Vehículo</label>
+                                <select id="regVehType" class="form-select">
+                                    <option value="Sedan">Sedan</option>
+                                    <option value="SUV">SUV</option>
+                                    <option value="Van">Van / Minivan</option>
+                                    <option value="Camioneta">Camioneta</option>
+                                    <option value="Hatchback">Hatchback</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="three-col">
+                            <div class="form-group">
+                                <label>Capacidad</label>
+                                <select id="regVehCapacity" class="form-select">
+                                    <option value="4">4 Pasajeros</option>
+                                    <option value="6">6 Pasajeros (XL)</option>
+                                    <option value="7">7+ Pasajeros (Van)</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>Puertas</label>
+                                <select id="regVehDoors" class="form-select">
+                                    <option value="4">4 Puertas</option>
+                                    <option value="2">2 Puertas</option>
+                                    <option value="5">5 Puertas</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>Combustible</label>
+                                <select id="regVehFuelType" class="form-select">
+                                    <option value="Gasolina">Gasolina</option>
+                                    <option value="Híbrido">Híbrido</option>
+                                    <option value="Eléctrico">Eléctrico</option>
+                                    <option value="Diésel">Diésel</option>
+                                </select>
+                            </div>
                         </div>
                     </div>
 
-                    <div class="form-section">
-                        <h4>Documentación</h4>
-                        <div class="form-group">
-                            <label>Licencia de Conducir (Foto)</label>
-                            <div class="file-upload" id="licenseUpload">
-                                <i data-lucide="upload-cloud"></i>
-                                <span>Toca para subir foto</span>
-                                <input type="file" id="regLicense" accept="image/*" required>
+                    <!-- PASO 3: INSPECCIÓN DEL VEHÍCULO (4 ÁNGULOS) -->
+                    <div class="form-section wizard-step" data-step="3">
+                        <p class="step-helper-text">Toma o selecciona fotos claras de los 4 ángulos de tu vehículo.</p>
+                        <div class="photo-grid">
+                            <label class="photo-upload-card" for="regVehFront">
+                                <img class="photo-thumb hidden" alt="Frontal">
+                                <div class="photo-placeholder">
+                                    <i data-lucide="camera"></i>
+                                    <span class="photo-title">1. Frontal</span>
+                                    <span class="photo-hint">Toca para subir</span>
+                                </div>
+                                <input type="file" id="regVehFront" accept="image/*" class="hidden-file-input">
+                            </label>
+                            <label class="photo-upload-card" for="regVehBack">
+                                <img class="photo-thumb hidden" alt="Trasera">
+                                <div class="photo-placeholder">
+                                    <i data-lucide="camera"></i>
+                                    <span class="photo-title">2. Trasera</span>
+                                    <span class="photo-hint">Toca para subir</span>
+                                </div>
+                                <input type="file" id="regVehBack" accept="image/*" class="hidden-file-input">
+                            </label>
+                            <label class="photo-upload-card" for="regVehSide">
+                                <img class="photo-thumb hidden" alt="Lateral">
+                                <div class="photo-placeholder">
+                                    <i data-lucide="camera"></i>
+                                    <span class="photo-title">3. Lateral</span>
+                                    <span class="photo-hint">Toca para subir</span>
+                                </div>
+                                <input type="file" id="regVehSide" accept="image/*" class="hidden-file-input">
+                            </label>
+                            <label class="photo-upload-card" for="regVehInterior">
+                                <img class="photo-thumb hidden" alt="Interior">
+                                <div class="photo-placeholder">
+                                    <i data-lucide="camera"></i>
+                                    <span class="photo-title">4. Interior</span>
+                                    <span class="photo-hint">Toca para subir</span>
+                                </div>
+                                <input type="file" id="regVehInterior" accept="image/*" class="hidden-file-input">
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- PASO 4: DOCUMENTACIÓN OFICIAL -->
+                    <div class="form-section wizard-step" data-step="4">
+                        <div class="doc-card">
+                            <div class="form-group">
+                                <label>Licencia de Conducir (Foto) *</label>
+                                <div class="file-upload" id="licenseUpload">
+                                    <i data-lucide="upload-cloud"></i>
+                                    <span>Toca para subir foto de licencia</span>
+                                    <input type="file" id="regLicense" accept="image/*" required>
+                                </div>
+                                <div id="licensePreview" class="hidden">
+                                    <img src="" alt="Vista previa">
+                                    <button type="button" class="btn-remove-file"><i data-lucide="x"></i></button>
+                                </div>
+                                <div class="doc-expiry-row">
+                                    <label>Fecha de Vencimiento de Licencia</label>
+                                    <input type="date" id="regLicenseExpiry" class="form-control">
+                                </div>
                             </div>
-                            <div id="licensePreview" class="hidden">
-                                <img src="" alt="Vista previa">
-                                <button type="button" class="btn-remove-file"><i data-lucide="x"></i></button>
+                        </div>
+
+                        <div class="doc-card">
+                            <div class="form-group">
+                                <label>Registración del Vehículo</label>
+                                <label class="compact-file-btn" for="regRegistration">
+                                    <i data-lucide="file-up"></i>
+                                    <span class="compact-file-label">Seleccionar imagen o PDF</span>
+                                    <input type="file" id="regRegistration" accept="image/*,.pdf" class="hidden-file-input">
+                                </label>
+                                <div class="doc-expiry-row">
+                                    <label>Fecha de Vencimiento de Registración</label>
+                                    <input type="date" id="regRegistrationExpiry" class="form-control">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="doc-card">
+                            <div class="form-group">
+                                <label>Póliza de Seguro de Taxi / Auto</label>
+                                <label class="compact-file-btn" for="regInsurance">
+                                    <i data-lucide="shield-check"></i>
+                                    <span class="compact-file-label">Seleccionar imagen o PDF</span>
+                                    <input type="file" id="regInsurance" accept="image/*,.pdf" class="hidden-file-input">
+                                </label>
+                                <div class="doc-expiry-row">
+                                    <label>Fecha de Vencimiento de Póliza</label>
+                                    <input type="date" id="regInsuranceExpiry" class="form-control">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="doc-card">
+                            <div class="form-group">
+                                <label>Comprobante de Domicilio (Luz, Agua, Gas)</label>
+                                <label class="compact-file-btn" for="regAddressProof">
+                                    <i data-lucide="home"></i>
+                                    <span class="compact-file-label">Seleccionar imagen o PDF</span>
+                                    <input type="file" id="regAddressProof" accept="image/*,.pdf" class="hidden-file-input">
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="doc-card hidden" id="docCardIdentification">
+                            <div class="form-group">
+                                <label>Identificación Oficial / SSN</label>
+                                <label class="compact-file-btn" for="regIdentification">
+                                    <i data-lucide="id-card"></i>
+                                    <span class="compact-file-label">Seleccionar imagen o PDF</span>
+                                    <input type="file" id="regIdentification" accept="image/*,.pdf" class="hidden-file-input">
+                                </label>
                             </div>
                         </div>
                     </div>
 
-                    <button type="submit" class="btn-primary btn-large">
-                        Enviar Solicitud
-                    </button>
+                    <!-- Wizard Footer Controls -->
+                    <div class="wizard-footer">
+                        <button type="button" id="btnWizardPrev" class="btn-wizard-secondary hidden">
+                            <i data-lucide="arrow-left"></i>
+                            <span>Atrás</span>
+                        </button>
+                        <button type="button" id="btnWizardNext" class="btn-wizard-primary">
+                            <span>Siguiente</span>
+                            <i data-lucide="arrow-right"></i>
+                        </button>
+                        <button type="submit" id="btnWizardSubmit" class="btn-wizard-primary btn-wizard-submit hidden">
+                            <i data-lucide="check-circle"></i>
+                            <span>Enviar Solicitud</span>
+                        </button>
+                    </div>
                 </form>
 
-                <!-- Pending Approval View -->
-                <div id="pendingView" class="hidden text-center">
-                    <div class="status-icon pending">
-                        <i data-lucide="clock" style="width: 48px; height: 48px; color: #f59e0b;"></i>
+                <!-- Pending / Verification Status View -->
+                <div id="pendingView" class="hidden text-center" style="padding:20px 10px;">
+                    <div class="status-icon pending" id="pendingIconContainer" style="margin:0 auto 14px; width:64px; height:64px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:#fef3c7;">
+                        <i data-lucide="clock" id="pendingIcon" style="width:36px; height:36px; color:#f59e0b;"></i>
                     </div>
-                    <h2>Solicitud en Revisión</h2>
-                    <p>Tus documentos están siendo verificados por el equipo de administración. Te notificaremos cuando
-                        tu cuenta esté activa.</p>
-                    <button id="checkStatusBtn" class="btn-secondary btn-outline" style="margin-top: 1rem;">
-                        Actualizar Estado
-                    </button>
+                    <h2 id="pendingTitle" style="font-size:20px; font-weight:800; color:var(--text-primary); margin-bottom:8px;">Solicitud en Revisión</h2>
+                    <p id="pendingDescription" style="color:var(--text-secondary); font-size:13px; max-width:320px; margin:0 auto 16px;">
+                        Tus documentos están siendo verificados por la central de despacho. Te notificaremos cuando tu cuenta sea aprobada.
+                    </p>
+
+                    <!-- Indicador de Porcentaje de Documentación -->
+                    <div style="background:#1e293b; border:1px solid #334155; border-radius:10px; padding:12px; margin:0 auto 14px; max-width:340px; text-align:left;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; margin-bottom:6px;">
+                            <span style="color:#94a3b8; font-weight:600;">Progreso del Expediente:</span>
+                            <span id="pendingDocsPercent" style="font-weight:800; color:#38bdf8;">0%</span>
+                        </div>
+                        <div style="background:#0f172a; border-radius:6px; height:8px; overflow:hidden; width:100%;">
+                            <div id="pendingDocsProgressBar" style="height:100%; width:0%; background:linear-gradient(90deg, #38bdf8, #10b981); transition:width 0.4s ease;"></div>
+                        </div>
+                        <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; margin-top:10px; text-align:center; font-size:10px;">
+                            <div style="background:#0f172a; padding:4px; border-radius:4px;"><span style="color:#10b981; font-weight:bold;" id="cntDocsApproved">0</span><br><span style="color:#64748b;">Aprobados</span></div>
+                            <div style="background:#0f172a; padding:4px; border-radius:4px;"><span style="color:#f59e0b; font-weight:bold;" id="cntDocsPending">0</span><br><span style="color:#64748b;">Pendientes</span></div>
+                            <div style="background:#0f172a; padding:4px; border-radius:4px;"><span style="color:#ef4444; font-weight:bold;" id="cntDocsMissing">0</span><br><span style="color:#64748b;">Requeridos</span></div>
+                            <div style="background:#0f172a; padding:4px; border-radius:4px;"><span style="color:#38bdf8; font-weight:bold;" id="cntDocsExpiring">0</span><br><span style="color:#64748b;">Por Vencer</span></div>
+                        </div>
+                    </div>
+
+                    <!-- Lista detallada de documentos requeridos cuando status === missing_docs -->
+                    <div id="missingDocsAlertBox" style="display:none; background:#451a03; border:1px solid #b45309; border-radius:10px; padding:14px; margin:0 auto 16px; max-width:340px; text-align:left;">
+                        <div style="display:flex; align-items:center; gap:8px; color:#fbbf24; font-weight:700; font-size:13px; margin-bottom:6px;">
+                            <i data-lucide="alert-triangle" style="width:16px; height:16px;"></i>
+                            <span>DOCUMENTACIÓN REQUERIDA</span>
+                        </div>
+                        <p style="color:#fde68a; font-size:12px; margin:0 0 8px;">Por favor sube o corrige los siguientes documentos para continuar:</p>
+                        <ul id="missingDocsList" style="margin:0; padding-left:18px; color:#fff; font-size:12px; line-height:1.5;"></ul>
+                    </div>
+
+                    <!-- Observaciones de la central si faltan documentos o hay notas -->
+                    <div id="pendingNotesBox" style="display:none; background:#1e293b; border-left:4px solid #f59e0b; border-radius:8px; padding:12px; margin:0 auto 16px; max-width:340px; text-align:left;">
+                        <strong style="color:#f59e0b; font-size:12px; display:block; margin-bottom:4px;">📝 Observación de la Central:</strong>
+                        <p id="pendingNotesText" style="color:#cbd5e1; font-size:12px; margin:0;">-</p>
+                    </div>
+
+                    <div style="display:flex; flex-direction:column; gap:8px; max-width:280px; margin:0 auto;">
+                        <button id="btnResubmitDocs" class="btn-primary hidden" style="width:100%;">
+                            SUBIR DOCUMENTACIÓN
+                        </button>
+                        <button id="checkStatusBtn" class="btn-secondary btn-outline" style="width:100%;">
+                            Verificar Estado
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Modal / Drawer para Re-subir Documentos Selectivamente (Phase 2) -->
+                <div id="selectiveUploadModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.85); z-index:9999; align-items:center; justify-content:center; padding:16px; backdrop-filter:blur(4px);">
+                    <div style="background:#131d31; border:1px solid #334155; border-radius:14px; width:100%; max-width:440px; max-height:90vh; overflow-y:auto; padding:20px; color:#f8fafc;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #1e293b; padding-bottom:10px; margin-bottom:14px;">
+                            <h3 style="margin:0; font-size:16px; font-weight:700; color:#38bdf8;">📤 Subir Documentación Requerida</h3>
+                            <button type="button" id="btnCloseSelectiveModal" style="background:none; border:none; color:#94a3b8; font-size:22px; cursor:pointer;">&times;</button>
+                        </div>
+                        <p style="font-size:12px; color:#94a3b8; margin:0 0 14px;">Reemplaza únicamente los documentos solicitados. No necesitas repetir todo el registro.</p>
+                        
+                        <form id="selectiveUploadForm" style="display:flex; flex-direction:column; gap:12px;">
+                            <div class="form-group">
+                                <label style="font-size:12px; font-weight:600;">Selecciona el Documento a Reemplazar</label>
+                                <select id="selDocType" class="form-select" style="width:100%; padding:8px; font-size:12px; background:#0f172a; color:#fff; border:1px solid #334155; border-radius:6px;">
+                                    <option value="license">Licencia de Conducir</option>
+                                    <option value="registration">Registración del Vehículo</option>
+                                    <option value="insurance">Póliza de Seguro</option>
+                                    <option value="address_proof">Comprobante de Domicilio</option>
+                                    <option value="identification">Identificación Oficial</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label style="font-size:12px; font-weight:600;">Archivo (Foto o PDF)</label>
+                                <input type="file" id="selDocFile" accept="image/*,.pdf" class="form-control" style="font-size:12px;" required>
+                            </div>
+                            <div class="form-group">
+                                <label style="font-size:12px; font-weight:600;">Fecha de Vencimiento (si aplica)</label>
+                                <input type="date" id="selDocExpiry" class="form-control" style="font-size:12px;">
+                            </div>
+                            <div class="form-group">
+                                <label style="font-size:12px; font-weight:600;">Notas u Observaciones (opcional)</label>
+                                <input type="text" id="selDocNotes" placeholder="Ej: Licencia renovada con vigencia al 2028" class="form-control" style="font-size:12px;">
+                            </div>
+                            <button type="submit" id="btnSubmitSelectiveDoc" class="btn-primary" style="margin-top:8px; padding:10px; font-weight:bold; font-size:13px;">
+                                Enviar Documento a Revisión
+                            </button>
+                        </form>
+                    </div>
                 </div>
             </div>
         </div>
 
-        <!-- Main Screen -->
-        <div class="screen hidden" id="mainScreen">
-            <!-- Driver Info Card -->
-            <div class="driver-card">
-                <div class="driver-avatar-large" id="driverAvatarLarge">CR</div>
-                <h2 id="welcomeName">Carlos Rodríguez</h2>
-                <p id="vehicleInfo">Toyota Corolla - ABC-123</p>
+        <!-- Main Screen (Uber Driver Full-Screen Map Experience) -->
+        <div class="screen uber-main-screen hidden" id="mainScreen">
+            <!-- Full-Screen Live Google Map -->
+            <div id="driverMap" class="uber-map-canvas"></div>
+
+            <!-- Top Floating Bar (Menu • Earnings Pill • Recenter) -->
+            <div class="uber-top-bar" id="uberTopBar">
+                <button type="button" class="uber-circle-btn" id="btnOpenDrawer" title="Menú">
+                    <i data-lucide="menu"></i>
+                    <span class="uber-notif-badge hidden" id="menuNotifBadge">1</span>
+                </button>
+
+                <button type="button" class="uber-earnings-pill" id="earningsPill" title="Ganancias de hoy">
+                    <span class="pill-currency">$</span><span id="pillEarningsValue">0.00</span>
+                </button>
+
+                <button type="button" class="uber-circle-btn" id="btnRecenterMap" title="Centrar GPS">
+                    <i data-lucide="crosshair"></i>
+                </button>
             </div>
 
-            <!-- Stats -->
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <div class="stat-value" id="todayRides">0</div>
-                    <div class="stat-label">Carreras Hoy</div>
+            <!-- Active Trip Top Navigation Banner (Hidden unless in active ride) -->
+            <div class="uber-nav-banner hidden" id="uberNavBanner">
+                <div class="nav-banner-icon">
+                    <i data-lucide="navigation"></i>
                 </div>
-                <div class="stat-card">
-                    <div class="stat-value" id="todayEarnings">$0</div>
-                    <div class="stat-label">Ganancias Hoy</div>
+                <div class="nav-banner-info">
+                    <span class="nav-banner-step" id="navBannerStep">Recoger pasajero</span>
+                    <strong class="nav-banner-addr" id="navBannerAddr">--</strong>
+                </div>
+                <a href="#" target="_blank" rel="noopener" class="nav-banner-go-btn" id="btnExternalNav">
+                    <i data-lucide="compass"></i>
+                    <span>Navegar</span>
+                </a>
+            </div>
+
+            <!-- Today's Quick Earnings Popover -->
+            <div class="uber-earnings-popover hidden" id="earningsPopover">
+                <div class="popover-header">
+                    <span>Resumen de Hoy</span>
+                    <button type="button" id="btnCloseEarningsPopover">&times;</button>
+                </div>
+                <div class="popover-stats-row">
+                    <div class="popover-stat">
+                        <strong id="todayRides">0</strong>
+                        <span>Viajes</span>
+                    </div>
+                    <div class="popover-stat">
+                        <strong id="todayEarnings">$0.00</strong>
+                        <span>Ganancias</span>
+                    </div>
+                    <div class="popover-stat">
+                        <strong id="driverRatingDisplay">5.0 ★</strong>
+                        <span>Calificación</span>
+                    </div>
+                </div>
+                <div class="popover-conn-row">
+                    <span class="conn-dot" id="popoverConnDot"></span>
+                    <span id="popoverConnText">Conectado a TaxiPro Central</span>
                 </div>
             </div>
 
-            <!-- Available Rides -->
-            <div class="section">
-                <h3 class="section-title">
-                    <i data-lucide="bell"></i>
-                    Carreras Disponibles
-                </h3>
-                <div id="availableRides" class="rides-container">
-                    <div class="empty-state">
-                        <svg width="64" height="64" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
-                                d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                        <p>Esperando carreras...</p>
+            <!-- Floating Controls Above Bottom Sheet (Safety • GO Button • Sound) -->
+            <div class="uber-floating-controls" id="uberFloatingControls">
+                <button type="button" class="uber-circle-btn uber-safety-btn" id="btnSafetyToolkit" title="Seguridad / SOS">
+                    <i data-lucide="shield"></i>
+                </button>
+
+                <button type="button" class="uber-go-btn" id="btnGoOnline">
+                    <span class="go-btn-inner">IR</span>
+                </button>
+
+                <button type="button" class="uber-circle-btn" id="btnToggleSound" title="Sonido de alertas">
+                    <i data-lucide="volume-2" id="soundToggleIcon"></i>
+                </button>
+            </div>
+
+            <!-- Uber Bottom Sheet (Idle: Offline / Online Searching) -->
+            <div class="uber-bottom-sheet" id="uberBottomSheet">
+                <div class="sheet-handle-bar" id="sheetHandleBar">
+                    <div class="sheet-handle-pill"></div>
+                </div>
+
+                <!-- Animated Online Scanning Bar -->
+                <div class="online-scan-bar hidden" id="onlineScanBar">
+                    <div class="online-scan-fill"></div>
+                </div>
+
+                <div class="sheet-status-header">
+                    <button type="button" class="sheet-icon-btn" id="btnSheetPrefs" title="Preferencias">
+                        <i data-lucide="sliders-horizontal"></i>
+                    </button>
+
+                    <div class="sheet-status-center">
+                        <h3 id="sheetStatusText">Estás desconectado</h3>
+                        <p id="sheetStatusSubtext">Toca IR para comenzar a recibir viajes</p>
+                    </div>
+
+                    <button type="button" class="sheet-icon-btn" id="btnSheetToggleExpand" title="Ver resumen">
+                        <i data-lucide="chevron-up" id="sheetExpandIcon"></i>
+                    </button>
+                </div>
+
+                <div class="sheet-body" id="sheetBody">
+                    <!-- Online Controls -->
+                    <div class="sheet-online-actions hidden" id="sheetOnlineActions">
+                        <button type="button" class="btn-go-offline" id="btnGoOffline">
+                            <i data-lucide="power"></i>
+                            <span>Desconectarse</span>
+                        </button>
+                    </div>
+
+                    <!-- Driver Mini Card -->
+                    <div class="sheet-driver-strip">
+                        <div class="driver-avatar-mini" id="driverAvatarLarge">TX</div>
+                        <div class="driver-strip-info">
+                            <strong id="welcomeName">Socio Conductor</strong>
+                            <span id="vehicleInfo">Vehículo - Placa</span>
+                        </div>
+                        <span class="driver-verified-pill">
+                            <i data-lucide="badge-check"></i> Activo
+                        </span>
+                    </div>
+
+                    <!-- Queued / Available Rides List (only shown when online & multiple rides) -->
+                    <div id="availableRides" class="uber-queue-list hidden"></div>
+                </div>
+            </div>
+
+            <!-- Uber Incoming Ride Offer Card (Screenshot 3 style) -->
+            <div class="uber-offer-card hidden" id="rideOfferCard">
+                <div class="offer-timer-track">
+                    <div class="offer-timer-fill" id="offerTimerFill"></div>
+                </div>
+
+                <div class="offer-top-row">
+                    <div class="offer-badges">
+                        <span class="offer-badge-dark">
+                            <i data-lucide="user"></i> TaxiPro
+                        </span>
+                        <span class="offer-badge-blue">Exclusivo</span>
+                        <span class="offer-countdown-pill" id="offerCountdownText">15s</span>
+                    </div>
+                    <button type="button" class="offer-reject-btn" id="btnRejectOffer" title="Rechazar">
+                        <i data-lucide="x"></i>
+                    </button>
+                </div>
+
+                <div class="offer-fare-row">
+                    <span class="offer-fare-amount" id="offerFareAmount">$0.00</span>
+                    <span class="offer-fare-bolt" title="Tarifa garantizada">
+                        <i data-lucide="zap"></i>
+                    </span>
+                </div>
+
+                <div class="offer-passenger-pills">
+                    <span class="offer-meta-pill"><i data-lucide="star"></i> <span id="offerPassengerRating">4.95</span></span>
+                    <span class="offer-meta-pill verified"><i data-lucide="badge-check"></i> Verificado</span>
+                    <span class="offer-meta-pill" id="offerPassengerName">Pasajero</span>
+                </div>
+
+                <div class="offer-route-timeline">
+                    <div class="timeline-row">
+                        <div class="timeline-marker pickup-dot"></div>
+                        <div class="timeline-content">
+                            <strong id="offerPickupMeta">Recogida cercana</strong>
+                            <span id="offerPickupAddr">--</span>
+                        </div>
+                    </div>
+                    <div class="timeline-connector"></div>
+                    <div class="timeline-row">
+                        <div class="timeline-marker dropoff-square"></div>
+                        <div class="timeline-content">
+                            <strong id="offerDropoffMeta">Destino del viaje</strong>
+                            <span id="offerDropoffAddr">--</span>
+                        </div>
+                    </div>
+                </div>
+
+                <button type="button" class="uber-accept-btn" id="btnAcceptOffer">
+                    Aceptar
+                </button>
+            </div>
+
+            <!-- Uber Active Trip Bottom Sheet -->
+            <div class="uber-trip-sheet hidden" id="currentRideSection">
+                <div class="sheet-handle-bar">
+                    <div class="sheet-handle-pill"></div>
+                </div>
+                <div id="currentRideCard"></div>
+            </div>
+
+            <!-- Slide-Out Navigation Drawer -->
+            <div class="uber-drawer-backdrop hidden" id="uberDrawerBackdrop"></div>
+            <aside class="uber-drawer" id="uberDrawer">
+                <div class="drawer-profile-header">
+                    <div class="drawer-avatar" id="drawerAvatar">TX</div>
+                    <div class="drawer-profile-text">
+                        <h3 id="drawerDriverName">Socio Conductor</h3>
+                        <p id="drawerVehicleInfo">Vehículo</p>
+                        <span class="drawer-rating-pill"><i data-lucide="star"></i> 5.0</span>
+                    </div>
+                    <button type="button" class="drawer-close-btn" id="btnCloseDrawer">&times;</button>
+                </div>
+
+                <div class="drawer-tabs">
+                    <button type="button" class="drawer-tab active" data-dtab="earnings">
+                        <i data-lucide="wallet"></i> Ganancias
+                    </button>
+                    <button type="button" class="drawer-tab" data-dtab="trips">
+                        <i data-lucide="history"></i> Viajes
+                    </button>
+                    <button type="button" class="drawer-tab" data-dtab="profile">
+                        <i data-lucide="car"></i> Cuenta
+                    </button>
+                </div>
+
+                <div class="drawer-content">
+                    <!-- Tab: Ganancias -->
+                    <div class="drawer-pane active" id="drawerPaneEarnings">
+                        <div class="drawer-earnings-hero">
+                            <span>Ganancias de Hoy</span>
+                            <strong id="drawerTodayEarnings">$0.00</strong>
+                            <small id="drawerTodayRides">0 viajes completados hoy</small>
+                        </div>
+                        <div class="drawer-stats-mini">
+                            <div class="drawer-stat-box">
+                                <span id="drawerTotalEarnings">$0.00</span>
+                                <small>Total acumulado</small>
+                            </div>
+                            <div class="drawer-stat-box">
+                                <span id="drawerTotalTrips">0</span>
+                                <small>Viajes totales</small>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Tab: Historial de Viajes -->
+                    <div class="drawer-pane hidden" id="drawerPaneTrips">
+                        <div id="drawerTripsList" class="drawer-trips-list">
+                            <p class="drawer-empty">Aún no tienes viajes registrados.</p>
+                        </div>
+                    </div>
+
+                    <!-- Tab: Cuenta / Vehículo -->
+                    <div class="drawer-pane hidden" id="drawerPaneProfile">
+                        <div class="drawer-info-card">
+                            <div class="info-row"><span>Email</span><strong id="drawerEmail">-</strong></div>
+                            <div class="info-row"><span>Teléfono</span><strong id="drawerPhone">-</strong></div>
+                            <div class="info-row"><span>Placa</span><strong id="drawerPlate">-</strong></div>
+                            <div class="info-row"><span>Estado</span><strong style="color:#10b981;">Aprobado</strong></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="drawer-footer">
+                    <button type="button" class="btn-drawer-logout" id="btnDriverLogout">
+                        <i data-lucide="log-out"></i>
+                        <span>Cerrar Sesión</span>
+                    </button>
+                </div>
+            </aside>
+
+            <!-- Safety / SOS Modal -->
+            <div class="uber-modal-backdrop hidden" id="safetyModal">
+                <div class="uber-modal-box">
+                    <div class="uber-modal-head">
+                        <h3><i data-lucide="shield-alert"></i> Centro de Seguridad</h3>
+                        <button type="button" id="btnCloseSafetyModal">&times;</button>
+                    </div>
+                    <p class="uber-modal-desc">Herramientas de asistencia inmediata durante tu jornada.</p>
+                    <div class="safety-actions-list">
+                        <a href="tel:911" class="safety-action-btn danger">
+                            <i data-lucide="phone-call"></i>
+                            <div>
+                                <strong>Llamar al 911</strong>
+                                <span>Asistencia de emergencia inmediata</span>
+                            </div>
+                        </a>
+                        <button type="button" class="safety-action-btn" id="btnShareLocation">
+                            <i data-lucide="share-2"></i>
+                            <div>
+                                <strong>Compartir mi ubicación</strong>
+                                <span>Copiar coordenadas GPS actuales</span>
+                            </div>
+                        </button>
                     </div>
                 </div>
             </div>
 
-            <!-- Current Ride -->
-            <div class="section hidden" id="currentRideSection">
-                <h3 class="section-title">
-                    <i data-lucide="car"></i>
-                    Carrera Actual
-                </h3>
-                <div id="currentRideCard"></div>
+            <!-- Complete Trip Fare Confirmation Modal -->
+            <div class="uber-modal-backdrop hidden" id="completeTripModal">
+                <div class="uber-modal-box">
+                    <div class="uber-modal-head">
+                        <h3><i data-lucide="check-circle"></i> Finalizar Viaje</h3>
+                        <button type="button" id="btnCloseCompleteModal">&times;</button>
+                    </div>
+                    <p class="uber-modal-desc">Confirma el monto final cobrado por este viaje:</p>
+                    <div class="complete-fare-input-wrap">
+                        <span>$</span>
+                        <input type="number" id="inputCompleteFare" step="0.01" min="0" value="10.00">
+                    </div>
+                    <div class="uber-modal-actions">
+                        <button type="button" class="uber-modal-btn-sec" id="btnCancelCompleteModal">Cancelar</button>
+                        <button type="button" class="uber-modal-btn-pri" id="btnConfirmCompleteTrip">Confirmar Cobro</button>
+                    </div>
+                </div>
             </div>
         </div>
 

@@ -1,0 +1,50 @@
+workflows:
+  ios-driver-native-testflight:
+    name: TaxiPro Driver iOS (Nativa -> TestFlight)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: codemagic
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.taxipronj.driver
+      vars:
+        BUNDLE_ID: "com.taxipronj.driver"
+        XCODE_PROJECT: "driver-ios-native/TaxiProDriver.xcodeproj"
+        XCODE_SCHEME: "TaxiProDriver"
+      xcode: latest
+    scripts:
+      - name: Instalar XcodeGen y generar proyecto nativo
+        script: |
+          brew install xcodegen
+          cd driver-ios-native
+          xcodegen generate
+      - name: Verificar GoogleService-Info.plist
+        script: |
+          if [ ! -f "driver-ios-native/TaxiProDriver/GoogleService-Info.plist" ]; then
+            echo "ERROR: Falta driver-ios-native/TaxiProDriver/GoogleService-Info.plist"
+            exit 1
+          fi
+      - name: Configurar firma automática de Apple Developer
+        script: |
+          xcode-project use-profiles --project "$XCODE_PROJECT"
+      - name: Incrementar número de build automáticamente
+        script: |
+          cd driver-ios-native
+          LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" || echo 0)
+          agvtool new-version -all $(($LATEST_BUILD_NUMBER + 1))
+      - name: Compilar y archivar IPA nativo
+        script: |
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
+        beta_groups:
+          - Internal Testers

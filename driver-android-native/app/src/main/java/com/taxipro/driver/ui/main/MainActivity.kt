@@ -174,39 +174,75 @@ class MainActivity : AppCompatActivity(), OnMapReadyCallback {
 
     private fun checkApprovalState(): Boolean {
         val prefs = getSharedPreferences("driver_prefs", Context.MODE_PRIVATE)
-        val approvalStatus = prefs.getString("approval_status", "provisional")
+        val approvalStatus = (prefs.getString("approval_status", "pending") ?: "pending").lowercase()
         val registeredAt = prefs.getLong("registered_at", System.currentTimeMillis())
         val deadline = prefs.getLong("approval_deadline", registeredAt + (24 * 3600 * 1000L))
         val now = System.currentTimeMillis()
 
-        if (approvalStatus == "approved") {
-            binding.tvStatusText.text = if (isOnline) "Tienes conexión" else "Estás desconectado"
-            binding.tvStatusSubtext.text = if (isOnline) "Buscando carreras cercanas..." else "Cuenta Aprobada y Verificada. Presiona IR para comenzar."
-            binding.btnGoOnline.isEnabled = true
-            if (!isOnline) {
-                binding.btnGoOnline.setCardBackgroundColor(Color.parseColor("#276EF1"))
-                binding.tvGoOnlineText.text = "IR"
+        when (approvalStatus) {
+            "approved" -> {
+                binding.tvStatusText.text = if (isOnline) "Tienes conexión" else "Estás desconectado"
+                binding.tvStatusSubtext.text = if (isOnline) "Buscando carreras cercanas..." else "Cuenta Aprobada y Verificada. Presiona IR para comenzar."
+                binding.btnGoOnline.isEnabled = true
+                if (!isOnline) {
+                    binding.btnGoOnline.setCardBackgroundColor(Color.parseColor("#276EF1"))
+                    binding.tvGoOnlineText.text = "IR"
+                }
+                return true
             }
-            return true
-        }
-
-        if (now > deadline) {
-            // Pasaron las 24 horas sin aprobación formal -> Cuenta en pausa / suspendida
-            binding.tvStatusText.text = "Revisión requerida"
-            binding.tvStatusSubtext.text = "Período provisional de 24h concluido. Esperando validación de documentos por el administrador."
-            binding.btnGoOnline.isEnabled = false
-            binding.btnGoOnline.setCardBackgroundColor(Color.parseColor("#475569"))
-            return false
-        } else {
-            // Dentro de las 24 horas -> PUEDE TRABAJAR
-            val hours = Math.max(0, ((deadline - now) / (1000 * 60 * 60)).toInt())
-            binding.tvStatusSubtext.text = "Aprobación provisional activa: Puedes trabajar (${hours}h restantes)"
-            binding.btnGoOnline.isEnabled = true
-            if (!isOnline) {
-                binding.btnGoOnline.setCardBackgroundColor(Color.parseColor("#276EF1"))
-                binding.tvGoOnlineText.text = "IR"
+            "under_review" -> {
+                binding.tvStatusText.text = "Expediente En Revisión"
+                binding.tvStatusSubtext.text = "La central está revisando tus documentos oficiales. No puedes recibir carreras por el momento."
+                binding.btnGoOnline.isEnabled = false
+                binding.btnGoOnline.setCardBackgroundColor(Color.parseColor("#475569"))
+                return false
             }
-            return true
+            "missing_docs" -> {
+                binding.tvStatusText.text = "Documentación Faltante"
+                binding.tvStatusSubtext.text = "La administración ha solicitado documentación adicional. Por favor abre Documentos en el menú."
+                binding.btnGoOnline.isEnabled = false
+                binding.btnGoOnline.setCardBackgroundColor(Color.parseColor("#EA580C"))
+                return false
+            }
+            "suspended" -> {
+                binding.tvStatusText.text = "Cuenta Suspendida"
+                binding.tvStatusSubtext.text = "Tu cuenta se encuentra temporalmente suspendida por la administración."
+                binding.btnGoOnline.isEnabled = false
+                binding.btnGoOnline.setCardBackgroundColor(Color.parseColor("#DC2626"))
+                return false
+            }
+            "blocked" -> {
+                binding.tvStatusText.text = "Cuenta Bloqueada"
+                binding.tvStatusSubtext.text = "El acceso a la plataforma fue revocado. Contacta al soporte de la central."
+                binding.btnGoOnline.isEnabled = false
+                binding.btnGoOnline.setCardBackgroundColor(Color.parseColor("#991B1B"))
+                return false
+            }
+            "rejected" -> {
+                binding.tvStatusText.text = "Solicitud No Aprobada"
+                binding.tvStatusSubtext.text = "Tu solicitud de ingreso fue declinada por la administración."
+                binding.btnGoOnline.isEnabled = false
+                binding.btnGoOnline.setCardBackgroundColor(Color.parseColor("#475569"))
+                return false
+            }
+            else -> { // "pending" / "provisional"
+                if (now > deadline) {
+                    binding.tvStatusText.text = "Revisión requerida"
+                    binding.tvStatusSubtext.text = "Período provisional concluido. Esperando validación de documentos por la central."
+                    binding.btnGoOnline.isEnabled = false
+                    binding.btnGoOnline.setCardBackgroundColor(Color.parseColor("#475569"))
+                    return false
+                } else {
+                    val hours = Math.max(0, ((deadline - now) / (1000 * 60 * 60)).toInt())
+                    binding.tvStatusSubtext.text = "Aprobación provisional activa: Puedes trabajar (${hours}h restantes)"
+                    binding.btnGoOnline.isEnabled = true
+                    if (!isOnline) {
+                        binding.btnGoOnline.setCardBackgroundColor(Color.parseColor("#276EF1"))
+                        binding.tvGoOnlineText.text = "IR"
+                    }
+                    return true
+                }
+            }
         }
     }
 

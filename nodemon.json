@@ -1,0 +1,14 @@
+{
+  "watch": [
+    "server/index.js",
+    "server/utils"
+  ],
+  "ignore": [
+    "server/data/*",
+    "scripts/*",
+    "logs/*",
+    "*.log",
+    "public/*"
+  ],
+  "ext": "js"
+}

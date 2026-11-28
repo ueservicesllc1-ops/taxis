@@ -2,6 +2,8 @@ import { db, auth, googleProvider, signInWithPopup, signOut, onAuthStateChanged,
 
 // Conexión Socket.io autenticada (FASE 5A)
 export let socket = null;
+export let currentUserRole = 'dispatcher';
+
 
 // Helper para obtener ID Token actual o refrescado de Firebase Auth (FASE 5A)
 export async function getAuthToken(forceRefresh = false) {
@@ -41,6 +43,7 @@ export async function authFetch(url, options = {}) {
 const state = {
     drivers: [],
     pendingDrivers: [],
+    firestoreDrivers: [],
     rides: [],
     currentFilter: 'all',
     searchQuery: '',
@@ -154,10 +157,16 @@ async function loadAuthenticatedData() {
 // Inicialización
 function init() {
     setupAuth();
+    setupViewsNavigation();
     setupEventListeners();
     setupCancelModalListeners();
     setupEditModalListeners();
     setupDriverVerificationModal();
+    setupNewClientModal();
+    setupImageLightbox();
+    setupAdminConfigModule();
+    setupReportsModule();
+    setupUsersModule();
     initMap();
     startClock();
 
@@ -224,6 +233,7 @@ function setupAuth() {
             try {
                 const tokenResult = await user.getIdTokenResult();
                 const role = (tokenResult.claims.role || (tokenResult.claims.admin ? 'admin' : (tokenResult.claims.dispatcher ? 'dispatcher' : (tokenResult.claims.supervisor ? 'supervisor' : 'dispatcher')))).toLowerCase();
+                currentUserRole = role;
                 const dispatcherRole = document.getElementById('dispatcherRole');
                 if (dispatcherRole) {
                     dispatcherRole.textContent = role.toUpperCase();
@@ -234,6 +244,12 @@ function setupAuth() {
                     } else {
                         dispatcherRole.style.background = '#2563eb'; // Azul Despachador
                     }
+                }
+                if (typeof applyConfigRbacPermissions === 'function') {
+                    applyConfigRbacPermissions();
+                }
+                if (typeof applyUserManagementRbacPermissions === 'function') {
+                    applyUserManagementRbacPermissions();
                 }
             } catch (roleErr) {
                 console.warn("No se pudo obtener el rol detallado:", roleErr);
@@ -292,24 +308,78 @@ async function initAuthenticatedSocket(user) {
 }
 
 // 1. FIRESTORE LISTENERS (Metadatos de conductores y pendientes)
+function normalizeFirestoreDriverForAdmin(data) {
+    const docs = data.documents || {};
+    const docKeys = ['license', 'insurance', 'registration', 'address_proof', 'identification'];
+    let uploadedDocs = 0;
+    docKeys.forEach(k => {
+        const val = docs[k] || data[k + 'Url'] || data[k + '_url'];
+        if (val && (typeof val === 'string' ? val.trim() !== '' : Boolean(val.url || val.secureUrl))) {
+            uploadedDocs++;
+        }
+    });
+    const docsPercent = data.docsPercent !== undefined
+        ? data.docsPercent
+        : Math.round((uploadedDocs / docKeys.length) * 100);
+    const st = (data.approvalStatus || data.verificationStatus || data.status || 'pending').toLowerCase();
+
+    return {
+        ...data,
+        id: data.id || data.driverId,
+        driverId: data.driverId || data.id,
+        approvalStatus: st,
+        verificationStatus: st,
+        status: data.status || st,
+        docsPercent
+    };
+}
+
+function mergeFirestoreDriversIntoAdmin(baseList = []) {
+    const mergedMap = new Map();
+    (baseList || []).forEach(d => {
+        const id = d.id || d.driverId;
+        if (id) mergedMap.set(id, d);
+    });
+    (state.firestoreDrivers || []).forEach(fsDoc => {
+        const normalized = normalizeFirestoreDriverForAdmin(fsDoc);
+        const id = normalized.id;
+        if (!id) return;
+        if (mergedMap.has(id)) {
+            const existing = mergedMap.get(id);
+            mergedMap.set(id, {
+                ...existing,
+                ...normalized,
+                vehicle: { ...(existing.vehicle || {}), ...(normalized.vehicle || {}) },
+                documents: { ...(existing.documents || {}), ...(normalized.documents || {}) }
+            });
+        } else {
+            mergedMap.set(id, normalized);
+        }
+    });
+    return Array.from(mergedMap.values());
+}
+
 function setupFirestoreListeners() {
     const driversRef = collection(db, "drivers");
 
     onSnapshot(driversRef, (snapshot) => {
         state.pendingDrivers = [];
+        state.firestoreDrivers = [];
 
-        snapshot.forEach(doc => {
-            const data = doc.data();
-            data.id = doc.id;
-            data.driverId = doc.id;
+        snapshot.forEach(docSnap => {
+            const data = docSnap.data();
+            data.id = docSnap.id;
+            data.driverId = docSnap.id;
+            state.firestoreDrivers.push(data);
 
-            const isPendingOrProvisional = data.status === 'pending' || data.approvalStatus === 'provisional' || data.approvalStatus === 'pending';
+            const st = (data.approvalStatus || data.verificationStatus || data.status || 'pending').toLowerCase();
+            const isPendingOrProvisional = st === 'pending' || st === 'under_review' || st === 'missing_docs' || st === 'provisional';
             if (isPendingOrProvisional) {
                 state.pendingDrivers.push(data);
             }
-            if (data.status === 'approved' || data.status === 'provisional_approved' || data.status === 'provisional' || data.provisionalApproved === true || data.isOnline === true || data.available === true) {
+            if (st === 'approved' || st === 'provisional_approved' || st === 'provisional' || data.provisionalApproved === true || data.isOnline === true || data.available === true) {
                 const isOnline = data.available === true || data.isOnline === true;
-                const existing = state.drivers.find(d => d.id === doc.id || d.driverId === doc.id || d.userId === doc.id);
+                const existing = state.drivers.find(d => d.id === docSnap.id || d.driverId === docSnap.id || d.userId === docSnap.id);
                 if (existing) {
                     if (data.phone) existing.phone = data.phone;
                     if (data.vehicle) existing.vehicle = data.vehicle;
@@ -334,6 +404,11 @@ function setupFirestoreListeners() {
                 }
             }
         });
+
+        // Sincronizar en tiempo real con el panel administrativo de conductores y KPIs
+        adminDriversData = mergeFirestoreDriversIntoAdmin(adminDriversData);
+        updateDriversKpis(adminDriversData);
+        filterAndRenderAdminDrivers();
 
         renderDriversList();
         updateDriverSelectOptions();
@@ -513,6 +588,44 @@ function setupSocketListeners() {
             renderDriversList();
             updateDriverSelectOptions();
             updateStats();
+        }
+    });
+
+    socket.on('driver:status_updated', (data) => {
+        const id = data.driverId || data.id;
+        const target = state.drivers.find(d => d.id === id || d.driverId === id);
+        if (target) {
+            target.approvalStatus = data.status;
+            if (data.status !== 'approved') {
+                target.available = false;
+                target.isOnline = false;
+                target.status = data.status;
+            }
+            updateDriverMarker(target);
+            renderDriversList();
+            updateStats();
+        }
+        const adminD = adminDriversData.find(d => d.id === id || d.driverId === id);
+        if (adminD) {
+            adminD.approvalStatus = data.status;
+            adminD.status = data.status;
+            if (data.notes) adminD.verificationNotes = data.notes;
+            updateDriversKpis(adminDriversData);
+            filterAndRenderAdminDrivers();
+        }
+    });
+
+    socket.on('config:updated', (newConfig) => {
+        console.log('Configuración del sistema actualizada en tiempo real:', newConfig);
+        if (typeof renderConfigValues === 'function') {
+            renderConfigValues(newConfig);
+        }
+    });
+
+    socket.on('tolls:updated', (tolls) => {
+        console.log('Peajes actualizados en tiempo real:', tolls);
+        if (typeof renderTollsTable === 'function') {
+            renderTollsTable(tolls);
         }
     });
 
@@ -879,8 +992,10 @@ function updateRouteInfo(distanceKm, durationMins) {
     const baseFare = 3.00;
     const costPerKm = 1.40;
     const costPerMin = 0.30;
+    const minimumFare = 8.00;
 
-    const total = baseFare + (distanceKm * costPerKm) + (durationMins * costPerMin);
+    const calculated = baseFare + (distanceKm * costPerKm) + (durationMins * costPerMin);
+    const total = Math.max(minimumFare, calculated);
 
     const btn = document.getElementById('btnSubmitJob') || document.querySelector('.btn-create-job');
     if (btn) {
@@ -1069,12 +1184,17 @@ function updateDriverInfoWindowContent(driver) {
                 <div>📞 <strong>Tel:</strong> ${escapeHtml(driver.phone || 'N/A')}</div>
                 <div>🚗 <strong>Vehículo:</strong> ${escapeHtml(vehicleDesc)}</div>
                 <div>🔢 <strong>Placa:</strong> <span style="background:#F3F4F6; padding:1px 5px; border-radius:4px; font-weight:bold;">${escapeHtml(driver.plate || 'N/A')}</span></div>
+                ${(driver.vehicle && driver.vehicle.vin) ? `<div>🔑 <strong>VIN:</strong> <span style="font-family:monospace; font-size:10px; background:#f1f5f9; padding:1px 4px; border-radius:3px;">${escapeHtml(driver.vehicle.vin)}</span></div>` : ''}
+                <div>🛡️ <strong>Estado:</strong> <span style="font-weight:700; color:${driver.approvalStatus === 'approved' ? '#10b981' : '#f59e0b'};">${escapeHtml((driver.approvalStatus || driver.status || 'pending').toUpperCase())}</span></div>
                 <div style="margin-top:4px; font-weight:600; color:${isGpsStale ? '#D97706' : '#2563EB'};">
                     📡 <strong>GPS:</strong> ${gpsText}
                 </div>
                 ${rideInfoHtml}
             </div>
-            <div style="margin-top:10px; display:flex; justify-content:flex-end;">
+            <div style="margin-top:10px; display:flex; justify-content:flex-end; gap:6px;">
+                <button type="button" onclick="window.openDriverProfileModal('${driver.id || driver.driverId}')" style="background:#0f172a; color:#38bdf8; border:1px solid #38bdf8; border-radius:6px; padding:5px 10px; font-size:11px; font-weight:bold; cursor:pointer;">
+                    📋 Expediente
+                </button>
                 <button type="button" onclick="window.selectDriverForJob('${driver.id}')" style="background:#2563EB; color:#fff; border:none; border-radius:6px; padding:5px 12px; font-size:11px; font-weight:bold; cursor:pointer;">
                     Asignar a Carrera
                 </button>
@@ -1328,7 +1448,14 @@ function updateDriverSelectOptions() {
         }
         const opStatus = getDriverOperationalStatus(driver);
         const label = STATUS_LABELS[opStatus] || '🟢 Disponible';
-        html += `<option value="${driver.id}">🚕 ${escapeHtml(driver.name)}${escapeHtml(vehicleText)} (${label})</option>`;
+        const isApproved = (driver.approvalStatus || driver.verificationStatus || driver.status) === 'approved';
+
+        if (!isApproved) {
+            const stLabel = (driver.approvalStatus || driver.status || 'pending').toUpperCase();
+            html += `<option value="${driver.id}" disabled style="color:#ef4444; background:#18181b;">🚕 ${escapeHtml(driver.name)}${escapeHtml(vehicleText)} (⛔ NO APROBADO: ${stLabel})</option>`;
+        } else {
+            html += `<option value="${driver.id}">🚕 ${escapeHtml(driver.name)}${escapeHtml(vehicleText)} (${label})</option>`;
+        }
     });
 
     select.innerHTML = html;
@@ -1336,6 +1463,16 @@ function updateDriverSelectOptions() {
 }
 
 window.selectDriverForJob = function(driverId) {
+    const driver = state.drivers.find(d => d.id === driverId || d.driverId === driverId);
+    if (driver) {
+        const isApproved = (driver.approvalStatus || driver.verificationStatus || driver.status) === 'approved';
+        if (!isApproved) {
+            const st = (driver.approvalStatus || driver.status || 'pending').toUpperCase();
+            alert(`Este conductor no está aprobado para operar.\nEstado actual: ${st}`);
+            showToast('Conductor No Aprobado', `Este conductor no está aprobado para operar. Estado: ${st}`);
+            return;
+        }
+    }
     const select = document.getElementById('assignedDriverSelect');
     if (select) {
         select.value = driverId;
@@ -1494,7 +1631,7 @@ function renderJobsList() {
                     ${ride.customerPhone ? `<span style="margin-left:4px;">(${escapeHtml(ride.customerPhone)})</span>` : ''}
                 </div>
                 <div class="job-fare" style="font-size:15px; font-weight:bold; color:#facc15;">
-                    $${parseFloat(ride.fare || 15.00).toFixed(2)}
+                    $${parseFloat(ride.fare || 8.00).toFixed(2)}
                 </div>
             </div>
             ${driverInfoHtml}
@@ -1756,7 +1893,7 @@ function openEditRideModal(rideId) {
     if (passengersInput) passengersInput.value = ride.passengerCount || '1';
     if (vehicleInput) vehicleInput.value = ride.vehicleCategory || 'standard';
     if (paymentInput) paymentInput.value = ride.paymentMethod || 'cash';
-    if (fareInput) fareInput.value = ride.fare || 15.00;
+    if (fareInput) fareInput.value = ride.fare || 8.00;
     if (isManualInput) isManualInput.checked = Boolean(ride.isManualFare);
     if (notesInput) notesInput.value = ride.notes || '';
 
@@ -2242,7 +2379,7 @@ function setupEventListeners() {
         // Tarifa
         const fareEl = document.getElementById('summaryFare');
         const submitBtn = document.getElementById('btnSubmitJob') || document.querySelector('.btn-create-job');
-        let currentFare = parseFloat(submitBtn?.dataset?.fare || '15.00');
+        let currentFare = parseFloat(submitBtn?.dataset?.fare || '8.00');
 
         if (isManual && manualFareInput?.value && !isNaN(parseFloat(manualFareInput.value))) {
             currentFare = parseFloat(manualFareInput.value);
@@ -2326,6 +2463,20 @@ function setupEventListeners() {
         const notes = document.getElementById('notes')?.value?.trim() || '';
         const assignedDriverId = document.getElementById('assignedDriverSelect')?.value || null;
 
+        // Gatekeeper: validar aprobación del conductor antes de asignar
+        if (assignedDriverId) {
+            const targetDriver = state.drivers.find(d => d.id === assignedDriverId || d.driverId === assignedDriverId);
+            if (targetDriver) {
+                const isApproved = (targetDriver.approvalStatus || targetDriver.verificationStatus || targetDriver.status) === 'approved';
+                if (!isApproved) {
+                    const st = (targetDriver.approvalStatus || targetDriver.status || 'pending').toUpperCase();
+                    alert(`Este conductor no está aprobado para operar.\nEstado actual: ${st}`);
+                    showToast('Conductor No Aprobado', `Este conductor no está aprobado para operar. Estado actual: ${st}`);
+                    return;
+                }
+            }
+        }
+
         const mode = serviceModeInput?.value || 'immediate';
         const isScheduled = mode === 'scheduled';
 
@@ -2390,7 +2541,7 @@ function setupEventListeners() {
 
         // Validar tarifa
         const isManualFare = Boolean(fareTypeManual?.checked);
-        let finalFare = parseFloat(btn?.dataset?.fare || '15.00');
+        let finalFare = parseFloat(btn?.dataset?.fare || '8.00');
         let manualFareVal = null;
 
         if (isManualFare) {
@@ -2635,138 +2786,854 @@ function showToast(title, message) {
 function getInitials(name) { return name ? name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) : 'TX'; }
 function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text || ''; return div.innerHTML; }
 
-// 8. Modal de Verificación y Aprobación de Conductores (ADMIN)
-function setupDriverVerificationModal() {
-    const modal = document.getElementById('driverVerificationModal');
-    if (!modal) return;
+// ============================================
+// GESTIÓN DE VISTAS: DESPACHO / CONDUCTORES / CLIENTES
+// ============================================
+let adminDriversData = [];
+let adminDriversFilter = 'all';
+let adminClientsData = [];
+let currentInspectedDriver = null;
+let currentInspectedClient = null;
 
-    const detailsEl = document.getElementById('verificationDetails');
-    const approveBtn = modal.querySelector('.approve-driver');
-    const rejectBtn = modal.querySelector('.reject-driver');
-    const closeBtn = modal.querySelector('.close-modal');
+const VERIFICATION_META = {
+    pending: { label: 'PENDIENTE', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)', border: '#f59e0b' },
+    under_review: { label: 'EN REVISIÓN', color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.15)', border: '#38bdf8' },
+    missing_docs: { label: 'DOCS FALTANTES', color: '#fb923c', bg: 'rgba(251, 146, 60, 0.15)', border: '#fb923c' },
+    approved: { label: 'APROBADO', color: '#10b981', bg: 'rgba(16, 185, 129, 0.15)', border: '#10b981' },
+    rejected: { label: 'RECHAZADO', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.15)', border: '#ef4444' },
+    suspended: { label: 'SUSPENDIDO', color: '#f97316', bg: 'rgba(249, 115, 22, 0.15)', border: '#f97316' },
+    blocked: { label: 'BLOQUEADO', color: '#b91c1c', bg: 'rgba(185, 28, 28, 0.15)', border: '#b91c1c' }
+};
 
-    let currentDriver = null;
+export function setupViewsNavigation() {
+    const navBtnDispatch = document.getElementById('navBtnDispatch');
+    const navBtnDrivers = document.getElementById('navBtnDrivers');
+    const navBtnClients = document.getElementById('navBtnClients');
+    const navBtnReports = document.getElementById('navBtnReports');
+    const navBtnConfig = document.getElementById('navBtnConfig');
+    const navBtnUsers = document.getElementById('navBtnUsers');
 
-    window.viewPendingDriver = async function(driverId) {
-        let driver = state.pendingDrivers.find(d => d.id === driverId || d.driverId === driverId) 
-                  || state.drivers.find(d => d.id === driverId || d.driverId === driverId);
+    const viewDispatch = document.getElementById('viewDispatch');
+    const viewDrivers = document.getElementById('viewDrivers');
+    const viewClients = document.getElementById('viewClients');
+    const viewReports = document.getElementById('viewReports');
+    const viewConfig = document.getElementById('viewConfig');
+    const viewUsers = document.getElementById('viewUsers');
 
-        if (!driver) {
-            try {
-                const docSnap = await getDoc(doc(db, "drivers", driverId));
-                if (docSnap.exists()) {
-                    driver = { id: docSnap.id, ...docSnap.data() };
-                }
-            } catch (e) {
-                console.warn("Error buscando conductor en Firestore:", e);
-            }
-        }
-
-        if (!driver) {
-            showToast("Error", "No se encontró la información del conductor.");
-            return;
-        }
-
-        currentDriver = driver;
-
-        const isProvisional = driver.approvalStatus === 'provisional';
-        const registeredAt = driver.registeredAt || driver.createdAt;
-        let registeredDateStr = 'Reciente';
-        if (registeredAt) {
-            registeredDateStr = new Date(registeredAt).toLocaleString();
-        }
-
-        // Documentos subidos
-        const docs = driver.documents || {};
-        const selfieUrl = docs.selfie || driver.selfieUrl || driver.selfie_url || '';
-        const licenseUrl = docs.license || docs.licenseUrl || driver.licenseUrl || driver.license_url || '';
-        const insuranceUrl = docs.insurance || driver.insuranceUrl || driver.insurance_url || '';
-        const regUrl = docs.registration || driver.registrationUrl || driver.registration_url || '';
-
-        let docsHtml = '';
-        const docItems = [
-            { label: 'Foto / Selfie', url: selfieUrl },
-            { label: 'Licencia de Conducir', url: licenseUrl },
-            { label: 'Póliza de Seguro', url: insuranceUrl },
-            { label: 'Registración del Vehículo', url: regUrl }
-        ];
-
-        docItems.forEach(item => {
-            if (item.url) {
-                docsHtml += `
-                    <div style="background:#27272a; padding:10px; border-radius:8px; display:flex; flex-direction:column; gap:6px;">
-                        <span style="font-size:11px; font-weight:700; color:#cbd5e1;">${item.label}</span>
-                        <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; font-size:12px; display:flex; align-items:center; gap:4px; text-decoration:none;">
-                            <span>👁️ Ver Documento</span>
-                        </a>
-                        ${item.url.match(/\.(jpeg|jpg|png|webp)($|\?)/i) ? `
-                            <img src="${escapeHtml(item.url)}" alt="${item.label}" style="width:100%; max-height:120px; object-fit:cover; border-radius:6px; border:1px solid #3f3f46; margin-top:4px;" />
-                        ` : ''}
-                    </div>
-                `;
+    window.switchView = function(viewName) {
+        [navBtnDispatch, navBtnDrivers, navBtnClients, navBtnReports, navBtnConfig, navBtnUsers].forEach(btn => {
+            if (!btn) return;
+            if (btn.dataset.view === viewName) {
+                btn.classList.add('active');
             } else {
-                docsHtml += `
-                    <div style="background:#27272a40; border:1px dashed #3f3f46; padding:10px; border-radius:8px; display:flex; flex-direction:column; gap:4px;">
-                        <span style="font-size:11px; font-weight:700; color:#71717a;">${item.label}</span>
-                        <span style="font-size:11px; color:#9ca3af;">No adjuntado</span>
-                    </div>
-                `;
+                btn.classList.remove('active');
             }
         });
 
-        let vehicleText = 'Vehículo Taxi';
-        if (driver.vehicle && typeof driver.vehicle === 'object') {
-            vehicleText = `${driver.vehicle.brand || ''} ${driver.vehicle.model || ''} ${driver.vehicle.year || ''}`.trim();
-        } else if (typeof driver.vehicle === 'string') {
-            vehicleText = driver.vehicle;
+        if (viewDispatch) viewDispatch.style.display = (viewName === 'dispatch') ? 'grid' : 'none';
+        if (viewDrivers) viewDrivers.style.display = (viewName === 'drivers') ? 'block' : 'none';
+        if (viewClients) viewClients.style.display = (viewName === 'clients') ? 'block' : 'none';
+        if (viewReports) viewReports.style.display = (viewName === 'reports') ? 'block' : 'none';
+        if (viewConfig) viewConfig.style.display = (viewName === 'config') ? 'block' : 'none';
+        if (viewUsers) viewUsers.style.display = (viewName === 'users') ? 'block' : 'none';
+
+        if (viewName === 'drivers') {
+            fetchAndRenderAdminDrivers();
+        } else if (viewName === 'clients') {
+            fetchAndRenderAdminClients();
+        } else if (viewName === 'reports') {
+            fetchAndRenderReportsData();
+        } else if (viewName === 'config') {
+            fetchAndRenderAdminConfig();
+        } else if (viewName === 'users') {
+            fetchAndRenderAdminUsers();
         }
-
-        const plateText = driver.plate || (driver.vehicle && driver.vehicle.plate) || 'N/A';
-
-        detailsEl.innerHTML = `
-            <div style="display:flex; flex-direction:column; gap:14px;">
-                <div style="display:flex; align-items:center; gap:12px; background:#27272a; padding:12px; border-radius:8px; border:1px solid #3f3f46;">
-                    <div style="width:48px; height:48px; border-radius:50%; background:#f59e0b; color:#fff; display:flex; align-items:center; justify-content:center; font-size:16px; font-weight:bold;">
-                        ${getInitials(driver.name)}
-                    </div>
-                    <div style="flex:1;">
-                        <h4 style="margin:0; color:#f4f4f5; font-size:15px; font-weight:700;">${escapeHtml(driver.name)}</h4>
-                        <p style="margin:2px 0 0; color:#a1a1aa; font-size:12px;">📞 ${escapeHtml(driver.phone || 'Sin teléfono')} • ✉️ ${escapeHtml(driver.email || 'Sin email')}</p>
-                        <p style="margin:2px 0 0; color:#94a3b8; font-size:11px;">Registrado: ${registeredDateStr}</p>
-                    </div>
-                    <span style="background:${isProvisional ? '#f59e0b20' : '#3b82f620'}; color:${isProvisional ? '#f59e0b' : '#3b82f6'}; border:1px solid ${isProvisional ? '#f59e0b' : '#3b82f6'}; padding:4px 8px; border-radius:6px; font-size:11px; font-weight:700;">
-                        ${isProvisional ? 'Revisión Provisional (24h)' : 'Pendiente de Aprobación'}
-                    </span>
-                </div>
-
-                <div style="background:#27272a; padding:12px; border-radius:8px; border:1px solid #3f3f46;">
-                    <h5 style="margin:0 0 8px; color:#38bdf8; font-size:12px; text-transform:uppercase; letter-spacing:0.5px;">🚗 Datos del Vehículo</h5>
-                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:12px;">
-                        <div><span style="color:#a1a1aa;">Modelo:</span> <strong style="color:#f4f4f5;">${escapeHtml(vehicleText)}</strong></div>
-                        <div><span style="color:#a1a1aa;">Placa:</span> <strong style="color:#f59e0b;">${escapeHtml(plateText)}</strong></div>
-                        <div><span style="color:#a1a1aa;">SSN/ITIN:</span> <strong style="color:#cbd5e1;">${escapeHtml(driver.ssnItinMasked || '***-**-****')}</strong></div>
-                        <div><span style="color:#a1a1aa;">Estado:</span> <strong style="color:${isProvisional ? '#f59e0b' : '#10b981'};">${escapeHtml(driver.approvalStatus || driver.status || 'pending')}</strong></div>
-                    </div>
-                </div>
-
-                <div style="background:#27272a; padding:12px; border-radius:8px; border:1px solid #3f3f46;">
-                    <h5 style="margin:0 0 10px; color:#38bdf8; font-size:12px; text-transform:uppercase; letter-spacing:0.5px;">📄 Documentación Adjunta</h5>
-                    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:10px;">
-                        ${docsHtml}
-                    </div>
-                </div>
-            </div>
-        `;
-
-        modal.classList.remove('hidden');
-        modal.style.display = 'flex';
-        if (typeof lucide !== 'undefined') lucide.createIcons();
     };
 
+    navBtnDispatch?.addEventListener('click', () => window.switchView('dispatch'));
+    navBtnDrivers?.addEventListener('click', () => window.switchView('drivers'));
+    navBtnClients?.addEventListener('click', () => window.switchView('clients'));
+    navBtnReports?.addEventListener('click', () => window.switchView('reports'));
+    navBtnConfig?.addEventListener('click', () => window.switchView('config'));
+    navBtnUsers?.addEventListener('click', () => window.switchView('users'));
+
+    // Filtros de pestañas de conductores
+    document.querySelectorAll('.driver-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('.driver-tab-btn').forEach(b => {
+                b.classList.remove('active');
+                b.style.background = '#1e293b';
+                b.style.color = '#94a3b8';
+            });
+            btn.classList.add('active');
+            btn.style.background = '#2563eb';
+            btn.style.color = '#ffffff';
+
+            adminDriversFilter = btn.dataset.status || 'all';
+            filterAndRenderAdminDrivers();
+        });
+    });
+
+    // Búsqueda en tabla de conductores
+    const driverSearchInput = document.getElementById('driverSearchInput');
+    driverSearchInput?.addEventListener('input', () => {
+        filterAndRenderAdminDrivers();
+    });
+
+    // Botón actualizar conductores
+    document.getElementById('btnRefreshDrivers')?.addEventListener('click', () => {
+        fetchAndRenderAdminDrivers();
+    });
+
+    // Filtros combinables de marca y color (Fase 4)
+    const driverFilterBrand = document.getElementById('driverFilterBrand');
+    const driverFilterColor = document.getElementById('driverFilterColor');
+    driverFilterBrand?.addEventListener('change', () => filterAndRenderAdminDrivers());
+    driverFilterColor?.addEventListener('change', () => filterAndRenderAdminDrivers());
+
+    // Filtros y búsqueda de clientes
+    const clientSearchInput = document.getElementById('clientSearchInput');
+    const clientStatusFilter = document.getElementById('clientStatusFilter');
+    clientSearchInput?.addEventListener('input', () => filterAndRenderAdminClients());
+    clientStatusFilter?.addEventListener('change', () => filterAndRenderAdminClients());
+    document.getElementById('btnRefreshClients')?.addEventListener('click', () => fetchAndRenderAdminClients());
+}
+
+// ============================================
+// CONDUCTORES ADMINISTRATIVOS (CENTRAL)
+// ============================================
+export async function fetchAndRenderAdminDrivers() {
+    try {
+        const [driversRes, alertsRes] = await Promise.all([
+            authFetch('/api/admin/drivers'),
+            authFetch('/api/admin/alerts').catch(() => null)
+        ]);
+
+        if (!driversRes.ok) throw new Error('Error al consultar conductores');
+        const data = await driversRes.json();
+        const apiList = Array.isArray(data) ? data : (data.drivers || []);
+        adminDriversData = mergeFirestoreDriversIntoAdmin(apiList);
+
+        let alertsData = null;
+        if (alertsRes && alertsRes.ok) {
+            alertsData = await alertsRes.json().catch(() => null);
+        }
+
+        // Actualizar KPIs de conductores y alertas (Fase 9)
+        updateDriversKpis(adminDriversData, alertsData);
+
+        // Renderizar sección de Acciones Pendientes y Alertas Prioritarias (Fase 13)
+        renderPendingActionsSection(alertsData, adminDriversData);
+
+        // Filtrar y renderizar filas
+        filterAndRenderAdminDrivers();
+    } catch (err) {
+        console.warn('Error fetching admin drivers:', err);
+        if (state.firestoreDrivers.length > 0) {
+            adminDriversData = mergeFirestoreDriversIntoAdmin(adminDriversData);
+            updateDriversKpis(adminDriversData);
+            filterAndRenderAdminDrivers();
+        }
+    }
+}
+
+function renderPendingActionsSection(alerts, drivers = []) {
+    const section = document.getElementById('pendingActionsSection');
+    const list = document.getElementById('pendingActionsList');
+    const badge = document.getElementById('pendingActionsCountBadge');
+    if (!section || !list) return;
+
+    const actionItems = [];
+
+    // 1. Posibles vehículos duplicados
+    const duplicateVehicles = alerts?.duplicateVehicles || drivers.filter(d => d.possibleDuplicateVehicle);
+    duplicateVehicles.forEach(item => {
+        actionItems.push({
+            type: 'duplicate_vehicle',
+            tag: 'VEHÍCULO DUPLICADO',
+            tagBg: 'rgba(239, 68, 68, 0.2)',
+            tagColor: '#ef4444',
+            driverId: item.driverId || item.id,
+            title: item.name || 'Conductor',
+            description: item.alert?.reason || 'Posible coincidencia de placa o VIN con otro conductor',
+            icon: 'alert-triangle'
+        });
+    });
+
+    // 2. Documentos vencidos
+    (alerts?.expiredDocs || []).forEach(item => {
+        actionItems.push({
+            type: 'doc_expired',
+            tag: 'DOC VENCIDO',
+            tagBg: 'rgba(239, 68, 68, 0.2)',
+            tagColor: '#ef4444',
+            driverId: item.driverId,
+            title: item.driverName || 'Conductor',
+            description: `Documento expirado (${item.docType}): Venció el ${item.expiryDate ? item.expiryDate.split('T')[0] : ''}`,
+            icon: 'file-x'
+        });
+    });
+
+    // 3. Documentos por vencer (<30 días)
+    (alerts?.expiringSoonDocs || []).forEach(item => {
+        actionItems.push({
+            type: 'doc_expiring',
+            tag: 'POR VENCER',
+            tagBg: 'rgba(245, 158, 11, 0.2)',
+            tagColor: '#f59e0b',
+            driverId: item.driverId,
+            title: item.driverName || 'Conductor',
+            description: `${item.docType} vence en ${item.daysRemaining} días (${item.expiryDate ? item.expiryDate.split('T')[0] : ''})`,
+            icon: 'clock'
+        });
+    });
+
+    // 4. Documentación faltante
+    (alerts?.missingDocsDrivers || []).forEach(item => {
+        actionItems.push({
+            type: 'missing_docs',
+            tag: 'DOC FALTANTE',
+            tagBg: 'rgba(245, 158, 11, 0.2)',
+            tagColor: '#f59e0b',
+            driverId: item.id || item.driverId,
+            title: item.name || 'Conductor',
+            description: item.observations || 'Documentación incompleta requerida para operar',
+            icon: 'file-warning'
+        });
+    });
+
+    // 5. Conductores pendientes de revisión
+    (alerts?.pendingReviewDrivers || []).forEach(item => {
+        actionItems.push({
+            type: 'pending_review',
+            tag: 'REVISIÓN PENDIENTE',
+            tagBg: 'rgba(56, 189, 248, 0.2)',
+            tagColor: '#38bdf8',
+            driverId: item.id || item.driverId,
+            title: item.name || 'Conductor',
+            description: 'Expediente listo para inspección y validación de requisitos',
+            icon: 'user-check'
+        });
+    });
+
+    // 6. Conductores suspendidos
+    (alerts?.suspendedDrivers || []).forEach(item => {
+        actionItems.push({
+            type: 'suspended',
+            tag: 'SUSPENDIDO',
+            tagBg: 'rgba(239, 68, 68, 0.2)',
+            tagColor: '#ef4444',
+            driverId: item.driverId || item.id,
+            title: item.name || 'Conductor',
+            description: item.observations ? `Motivo: ${item.observations}` : 'Conductor temporalmente suspendido de operar',
+            icon: 'pause-circle'
+        });
+    });
+
+    // 7. Conductores bloqueados
+    (alerts?.blockedDrivers || []).forEach(item => {
+        actionItems.push({
+            type: 'blocked',
+            tag: 'BLOQUEADO',
+            tagBg: 'rgba(239, 68, 68, 0.3)',
+            tagColor: '#ef4444',
+            driverId: item.driverId || item.id,
+            title: item.name || 'Conductor',
+            description: item.observations ? `Motivo: ${item.observations}` : 'Acceso bloqueado por administración',
+            icon: 'shield-off'
+        });
+    });
+
+    // 8. Cambios recientes de información crítica
+    (alerts?.criticalChanges || []).slice(0, 5).forEach(item => {
+        actionItems.push({
+            type: 'critical_change',
+            tag: 'CAMBIO CRÍTICO',
+            tagBg: 'rgba(168, 85, 247, 0.2)',
+            tagColor: '#c084fc',
+            driverId: item.targetId,
+            title: item.targetName || 'Conductor',
+            description: item.observations || 'Datos sensibles o críticos modificados recientemente',
+            icon: 'edit-3'
+        });
+    });
+
+    if (badge) {
+        badge.textContent = `${actionItems.length} alerta${actionItems.length === 1 ? '' : 's'}`;
+    }
+
+    if (actionItems.length === 0) {
+        section.style.display = 'none';
+        list.innerHTML = '';
+        return;
+    }
+
+    section.style.display = 'block';
+    list.innerHTML = actionItems.map(item => `
+        <div style="background:#0f172a; border:1px solid #1e293b; border-radius:10px; padding:12px 14px; display:flex; flex-direction:column; justify-content:space-between; gap:10px; transition:border-color 0.2s;" onmouseover="this.style.borderColor='#334155'" onmouseout="this.style.borderColor='#1e293b'">
+            <div>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                    <span style="background:${item.tagBg}; color:${item.tagColor}; font-size:10px; font-weight:800; padding:2px 6px; border-radius:4px; letter-spacing:0.4px;">${item.tag}</span>
+                    <span style="color:#64748b; font-size:11px;">#${String(item.driverId || '').slice(-6)}</span>
+                </div>
+                <div style="font-size:13px; font-weight:700; color:#f8fafc; margin-bottom:4px;">${escapeHtml(item.title)}</div>
+                <div style="font-size:11px; color:#94a3b8; line-height:1.4;">${escapeHtml(item.description)}</div>
+            </div>
+            <button type="button" class="btn-open-dossier" data-driver-id="${item.driverId}" style="background:#1e293b; border:1px solid #334155; color:#f8fafc; padding:6px 10px; border-radius:6px; font-size:11px; font-weight:600; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px; transition:background 0.2s;" onmouseover="this.style.background='#2563eb'; this.style.borderColor='#2563eb'" onmouseout="this.style.background='#1e293b'; this.style.borderColor='#334155'">
+                <i data-lucide="external-link" style="width:13px; height:13px;"></i>
+                <span>Abrir Expediente</span>
+            </button>
+        </div>
+    `).join('');
+
+    list.querySelectorAll('.btn-open-dossier').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const dId = btn.getAttribute('data-driver-id');
+            if (dId && typeof window.openDriverProfileModal === 'function') {
+                window.openDriverProfileModal(dId);
+            }
+        });
+    });
+
+    if (window.lucide) window.lucide.createIcons();
+}
+
+function updateDriversKpis(drivers = [], alerts = null) {
+    const total = drivers.length;
+    let approved = 0;
+    let review = 0;
+    let missing = 0;
+    let blocked = 0;
+
+    drivers.forEach(d => {
+        const s = (d.approvalStatus || d.status || 'pending').toLowerCase();
+        if (s === 'approved') approved++;
+        else if (s === 'under_review' || s === 'pending') review++;
+        else if (s === 'missing_docs') missing++;
+        else if (s === 'blocked' || s === 'suspended') blocked++;
+    });
+
+    const kpiTotal = document.getElementById('kpiDriversTotal');
+    const kpiApproved = document.getElementById('kpiDriversApproved');
+    const kpiReview = document.getElementById('kpiDriversReview');
+    const kpiMissing = document.getElementById('kpiDriversMissing');
+    const kpiBlocked = document.getElementById('kpiDriversBlocked');
+    const kpiExpiring = document.getElementById('kpiDriversExpiringDocs');
+
+    if (kpiTotal) kpiTotal.textContent = total;
+    if (kpiApproved) kpiApproved.textContent = approved;
+    if (kpiReview) kpiReview.textContent = review;
+    if (kpiMissing) kpiMissing.textContent = missing;
+    if (kpiBlocked) kpiBlocked.textContent = blocked;
+    if (kpiExpiring && alerts?.summary) {
+        kpiExpiring.textContent = alerts.summary.expiringSoonDocsCount || 0;
+    }
+
+    const badge = document.getElementById('pendingDriversBadge');
+    if (badge) {
+        const pendingCount = review + missing;
+        if (pendingCount > 0) {
+            badge.style.display = 'inline-block';
+            badge.textContent = pendingCount;
+        } else {
+            badge.style.display = 'none';
+        }
+    }
+}
+
+function filterAndRenderAdminDrivers() {
+    const tableBody = document.getElementById('driversTableBody');
+    if (!tableBody) return;
+
+    const q = (document.getElementById('driverSearchInput')?.value || '').toLowerCase().trim();
+    const brandFilter = (document.getElementById('driverFilterBrand')?.value || 'all').toLowerCase().trim();
+    const colorFilter = (document.getElementById('driverFilterColor')?.value || 'all').toLowerCase().trim();
+
+    const filtered = adminDriversData.filter(d => {
+        const s = (d.approvalStatus || d.status || 'pending').toLowerCase();
+        if (adminDriversFilter !== 'all' && s !== adminDriversFilter) {
+            return false;
+        }
+
+        const v = d.vehicle || {};
+        const vBrand = (v.brand || v.make || '').toLowerCase().trim();
+        const vColor = (v.color || '').toLowerCase().trim();
+
+        if (brandFilter !== 'all' && vBrand !== brandFilter) {
+            return false;
+        }
+
+        if (colorFilter !== 'all' && vColor !== colorFilter) {
+            return false;
+        }
+
+        if (q) {
+            const name = (d.name || '').toLowerCase();
+            const phone = (d.phone || '').toLowerCase();
+            const email = (d.email || '').toLowerCase();
+            const id = (d.id || '').toLowerCase();
+            const plate = (d.plate || v.plate || '').toLowerCase();
+            const brand = vBrand;
+            const model = (v.model || '').toLowerCase();
+            const color = vColor;
+            const vin = (v.vin || d.vin || '').toLowerCase();
+            const licenseNum = (d.licenseNumber || d.license || d.documents?.licenseNumber || '').toLowerCase();
+            const statusStr = s;
+
+            const matches = name.includes(q) || phone.includes(q) || email.includes(q) ||
+                            id.includes(q) || plate.includes(q) || brand.includes(q) ||
+                            model.includes(q) || color.includes(q) || vin.includes(q) ||
+                            licenseNum.includes(q) || statusStr.includes(q);
+            if (!matches) return false;
+        }
+
+        return true;
+    });
+
+    if (filtered.length === 0) {
+        tableBody.innerHTML = `
+            <tr>
+                <td colspan="9" style="padding:32px; text-align:center; color:#64748b;">
+                    No se encontraron conductores con los criterios y filtros seleccionados.
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    tableBody.innerHTML = filtered.map(d => {
+        const st = (d.approvalStatus || d.status || 'pending').toLowerCase();
+        const meta = VERIFICATION_META[st] || VERIFICATION_META.pending;
+
+        const v = d.vehicle || {};
+        const vehicleDesc = `${v.brand || v.make || ''} ${v.model || ''} ${v.year || ''}`.trim() || 'No asignado';
+        const plate = d.plate || v.plate || 'SIN PLACA';
+        const color = v.color || 'No especificado';
+        const vin = v.vin || d.vin || null;
+
+        const docsPercent = d.docsPercent !== undefined ? d.docsPercent : (d.approvalStatus === 'approved' ? 100 : 50);
+        let docsColor = '#ef4444';
+        if (docsPercent === 100) docsColor = '#10b981';
+        else if (docsPercent >= 60) docsColor = '#f59e0b';
+
+        const lastActive = d.updatedAt || d.lastLocationAt || d.registeredAt || d.createdAt;
+        const lastActiveStr = lastActive ? new Date(lastActive).toLocaleDateString() : '-';
+
+        return `
+            <tr style="border-bottom:1px solid #1e293b; transition:background 0.15s;" onmouseover="this.style.background='rgba(30, 41, 59, 0.4)'" onmouseout="this.style.background='transparent'">
+                <td style="padding:14px 16px;">
+                    <div style="display:flex; align-items:center; gap:12px;">
+                        <div style="width:38px; height:38px; border-radius:50%; background:#2563eb; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:bold; font-size:14px; flex-shrink:0;">
+                            ${getInitials(d.name)}
+                        </div>
+                        <div>
+                            <div style="font-weight:700; color:#f8fafc; font-size:13px;">${escapeHtml(d.name || 'Sin Nombre')}</div>
+                            <div style="color:#64748b; font-size:10px;">ID: ${escapeHtml(d.id)}</div>
+                        </div>
+                    </div>
+                </td>
+                <td style="padding:14px 16px; color:#cbd5e1; font-size:12px;">
+                    📞 ${escapeHtml(d.phone || 'N/A')}
+                </td>
+                <td style="padding:14px 16px;">
+                    <div style="font-weight:600; color:#f1f5f9; font-size:12px;">${escapeHtml(vehicleDesc)}</div>
+                    <div style="color:#94a3b8; font-size:11px;">Año: ${escapeHtml(v.year || '-')}</div>
+                </td>
+                <td style="padding:14px 16px; color:#cbd5e1; font-size:12px;">
+                    <span style="background:#0f172a; border:1px solid #334155; padding:2px 8px; border-radius:6px; font-size:11px;">
+                        ${escapeHtml(color)}
+                    </span>
+                </td>
+                <td style="padding:14px 16px;">
+                    <div style="display:flex; flex-direction:column; gap:2px;">
+                        <span style="background:#0f172a; border:1px solid #334155; color:#f59e0b; padding:2px 6px; border-radius:4px; font-weight:700; font-size:11px; width:fit-content;">
+                            ${escapeHtml(plate)}
+                        </span>
+                        ${vin ? `<span style="color:#64748b; font-size:10px; font-family:monospace;">VIN: ***${escapeHtml(vin.slice(-6))}</span>` : ''}
+                    </div>
+                </td>
+                <td style="padding:14px 16px;">
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <div style="flex:1; max-width:80px; height:6px; background:#1e293b; border-radius:3px; overflow:hidden;">
+                            <div style="width:${docsPercent}%; height:100%; background:${docsColor}; border-radius:3px;"></div>
+                        </div>
+                        <span style="font-size:11px; font-weight:700; color:${docsColor};">${docsPercent}%</span>
+                    </div>
+                    <span style="font-size:10px; color:#64748b;">${d.docsCount || 0}/5 verificados</span>
+                </td>
+                <td style="padding:14px 16px;">
+                    <span style="background:${meta.bg}; color:${meta.color}; border:1px solid ${meta.border}; padding:3px 8px; border-radius:6px; font-size:10px; font-weight:700; display:inline-block;">
+                        ${meta.label}
+                    </span>
+                </td>
+                <td style="padding:14px 16px; color:#94a3b8; font-size:11px;">
+                    ${escapeHtml(lastActiveStr)}
+                </td>
+                <td style="padding:14px 16px; text-align:right;">
+                    <button type="button" onclick="window.openDriverProfileModal('${d.id}')" style="background:#2563eb; color:#fff; border:none; padding:6px 12px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer;">
+                        Ver Expediente
+                    </button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+// ============================================
+// EXPEDIENTE Y VERIFICACIÓN COMPLETA DEL CONDUCTOR (8 Pestañas)
+// ============================================
+export async function openDriverProfileModal(driverId) {
+    const modal = document.getElementById('driverVerificationModal');
+    if (!modal) return;
+
+    let driver = adminDriversData.find(d => d.id === driverId) ||
+                 state.drivers.find(d => d.id === driverId || d.driverId === driverId) ||
+                 state.pendingDrivers.find(d => d.id === driverId || d.driverId === driverId);
+
+    if (!driver) {
+        try {
+            const res = await authFetch(`/api/admin/drivers/${driverId}`);
+            if (res.ok) {
+                const data = await res.json();
+                driver = data.driver;
+            }
+        } catch (e) {
+            console.warn("Error buscando conductor por API:", e);
+        }
+    }
+
+    if (!driver) {
+        try {
+            const docSnap = await getDoc(doc(db, "drivers", driverId));
+            if (docSnap.exists()) {
+                driver = { id: docSnap.id, ...docSnap.data() };
+            }
+        } catch (e) {
+            console.warn("Error buscando conductor en Firestore:", e);
+        }
+    }
+
+    if (!driver) {
+        showToast("Error", "No se encontró el expediente del conductor.");
+        return;
+    }
+
+    currentInspectedDriver = driver;
+
+    // Header del modal
+    const dpAvatar = document.getElementById('dpAvatar');
+    const dpName = document.getElementById('dpName');
+    const dpMeta = document.getElementById('dpMeta');
+    const dpStatusBadge = document.getElementById('dpStatusBadge');
+
+    if (dpAvatar) dpAvatar.textContent = getInitials(driver.name);
+    if (dpName) dpName.textContent = driver.name || 'Conductor';
+    if (dpMeta) dpMeta.textContent = `📞 ${driver.phone || 'Sin tel'} • ✉️ ${driver.email || 'Sin email'} • ID: #${(driver.id || '').slice(0, 10)}`;
+
+    const st = (driver.approvalStatus || driver.status || 'pending').toLowerCase();
+    const meta = VERIFICATION_META[st] || VERIFICATION_META.pending;
+    if (dpStatusBadge) {
+        dpStatusBadge.textContent = meta.label;
+        dpStatusBadge.style.color = meta.color;
+        dpStatusBadge.style.background = meta.bg;
+        dpStatusBadge.style.borderColor = meta.border;
+    }
+
+    // Pestaña 1: Datos Personales
+    const dpFullName = document.getElementById('dpFullName');
+    const dpDob = document.getElementById('dpDob');
+    const dpPhoneVal = document.getElementById('dpPhoneVal');
+    const dpEmailVal = document.getElementById('dpEmailVal');
+    const dpAddressVal = document.getElementById('dpAddressVal');
+    const dpCityVal = document.getElementById('dpCityVal');
+    const dpStateZipVal = document.getElementById('dpStateZipVal');
+    const dpSsnVal = document.getElementById('dpSsnVal');
+    const dpRegDateVal = document.getElementById('dpRegDateVal');
+    const dpSelfieContainer = document.getElementById('dpSelfieContainer');
+
+    if (dpFullName) dpFullName.textContent = driver.name || '-';
+    if (dpDob) dpDob.textContent = driver.dob || driver.birthDate || 'No especificada';
+    if (dpPhoneVal) dpPhoneVal.textContent = driver.phone || '-';
+    if (dpEmailVal) dpEmailVal.textContent = driver.email || '-';
+    if (dpAddressVal) dpAddressVal.textContent = driver.address || driver.residentialAddress || 'No registrada';
+    if (dpCityVal) dpCityVal.textContent = driver.city || '-';
+    if (dpStateZipVal) dpStateZipVal.textContent = `${driver.state || ''} ${driver.zip || ''}`.trim() || '-';
+    if (dpSsnVal) dpSsnVal.textContent = driver.ssnItinMasked || (driver.ssn ? `***-**-${driver.ssn.slice(-4)}` : '***-**-****');
+
+    const regAt = driver.registeredAt || driver.createdAt;
+    if (dpRegDateVal) dpRegDateVal.textContent = regAt ? new Date(regAt).toLocaleDateString() : '-';
+
+    const extractDocUrl = (val) => {
+        if (!val) return '';
+        if (typeof val === 'string') return val.trim();
+        if (typeof val === 'object') return String(val.secureUrl || val.url || '').trim();
+        return '';
+    };
+    const extractDocExpiry = (val, fallback) => {
+        if (val && typeof val === 'object' && val.expiryDate) return val.expiryDate;
+        return fallback || null;
+    };
+    const extractDocStatus = (val, fallback, hasUrl) => {
+        if (!hasUrl) return 'FALTANTE';
+        if (val && typeof val === 'object' && val.status) return String(val.status).toUpperCase();
+        if (fallback) return String(fallback).toUpperCase();
+        return 'SUBIDO';
+    };
+
+    const docs = driver.documents || {};
+    const selfieUrl = extractDocUrl(docs.selfie) || extractDocUrl(driver.selfieUrl) || extractDocUrl(driver.selfie_url);
+    if (dpSelfieContainer) {
+        if (selfieUrl) {
+            dpSelfieContainer.innerHTML = `
+                <img src="${escapeHtml(selfieUrl)}" alt="Selfie" onclick="window.openImageLightbox('${escapeHtml(selfieUrl)}', 'Selfie / Foto Oficial')" style="width:120px; height:120px; border-radius:50%; object-fit:cover; margin:0 auto; border:3px solid #38bdf8; display:block; cursor:pointer;" />
+                <span style="font-size:10px; color:#38bdf8; display:block; margin-top:4px; cursor:pointer;" onclick="window.openImageLightbox('${escapeHtml(selfieUrl)}', 'Selfie / Foto Oficial')">🔍 Ampliar HD</span>
+            `;
+        } else {
+            dpSelfieContainer.innerHTML = `
+                <div style="width:120px; height:120px; border-radius:50%; background:#1e293b; margin:0 auto; display:flex; align-items:center; justify-content:center; border:2px solid #334155; overflow:hidden;">
+                    <span style="color:#64748b; font-size:11px;">Sin selfie</span>
+                </div>
+            `;
+        }
+    }
+
+    // Pestaña 2: Vehículo (Ficha Técnica Completa) (Fase 3)
+    const v = driver.vehicle || {};
+    const dpVehMakeModel = document.getElementById('dpVehMakeModel');
+    const dpVehYear = document.getElementById('dpVehYear');
+    const dpVehColor = document.getElementById('dpVehColor');
+    const dpVehPlate = document.getElementById('dpVehPlate');
+    const dpVehPlateState = document.getElementById('dpVehPlateState');
+    const dpVehVin = document.getElementById('dpVehVin');
+    const dpVehType = document.getElementById('dpVehType');
+    const dpVehCapacity = document.getElementById('dpVehCapacity');
+    const dpVehDoors = document.getElementById('dpVehDoors');
+    const dpVehFuel = document.getElementById('dpVehFuel');
+    const dpVehVerifBadge = document.getElementById('dpVehVerifBadge');
+    const dpVehMainPhoto = document.getElementById('dpVehMainPhoto');
+
+    const vehicleDesc = `${v.brand || v.make || ''} ${v.model || ''}`.trim() || 'Vehículo';
+    if (dpVehMakeModel) dpVehMakeModel.textContent = `${v.brand || v.make || ''} ${v.model || ''}`.trim() || 'No registrado';
+    if (dpVehYear) dpVehYear.textContent = v.year || '-';
+    if (dpVehColor) dpVehColor.textContent = v.color || '-';
+    if (dpVehPlate) dpVehPlate.textContent = driver.plate || v.plate || '-';
+    if (dpVehPlateState) dpVehPlateState.textContent = v.plateState || 'NJ';
+    if (dpVehVin) dpVehVin.textContent = v.vin || driver.vin || 'No registrado';
+    if (dpVehType) dpVehType.textContent = v.type || 'Sedan';
+    if (dpVehCapacity) dpVehCapacity.textContent = `${v.capacity || 4} Pasajeros`;
+    if (dpVehDoors) dpVehDoors.textContent = v.doors || 4;
+    if (dpVehFuel) dpVehFuel.textContent = v.fuelType || 'Gasolina';
+    if (dpVehVerifBadge) {
+        dpVehVerifBadge.textContent = meta.label;
+        dpVehVerifBadge.style.color = meta.color;
+        dpVehVerifBadge.style.background = meta.bg;
+    }
+
+    const vPhotos = v.photos || driver.vehiclePhotos || {};
+    const frontPhotoUrl = extractDocUrl(vPhotos.front) || extractDocUrl(v.frontPhotoUrl) || extractDocUrl(driver.vehicleFrontUrl) || extractDocUrl(docs.vehicle_front);
+    if (dpVehMainPhoto) {
+        if (frontPhotoUrl) {
+            dpVehMainPhoto.innerHTML = `
+                <img src="${escapeHtml(frontPhotoUrl)}" alt="Foto Principal" onclick="window.openImageLightbox('${escapeHtml(frontPhotoUrl)}', 'Foto Principal - ${escapeHtml(vehicleDesc)}')" style="width:100%; height:100%; object-fit:cover; border-radius:6px; cursor:pointer;" />
+            `;
+        } else {
+            dpVehMainPhoto.innerHTML = `<span style="color:#64748b; font-size:11px;">Sin foto frontal</span>`;
+        }
+    }
+
+    // Pestaña 3: Fotografías de Inspección (4 Ángulos Oficiales) (Fase 3)
+    const dpVehPhotosGallery = document.getElementById('dpVehPhotosGallery');
+    if (dpVehPhotosGallery) {
+        const angles = [
+            { label: 'Frontal', url: extractDocUrl(vPhotos.front) || extractDocUrl(v.frontPhotoUrl) || extractDocUrl(driver.vehicleFrontUrl) || extractDocUrl(docs.vehicle_front) },
+            { label: 'Trasera', url: extractDocUrl(vPhotos.back) || extractDocUrl(v.backPhotoUrl) || extractDocUrl(driver.vehicleBackUrl) || extractDocUrl(docs.vehicle_back) },
+            { label: 'Lateral', url: extractDocUrl(vPhotos.side) || extractDocUrl(v.sidePhotoUrl) || extractDocUrl(driver.vehicleSideUrl) || extractDocUrl(docs.vehicle_side) },
+            { label: 'Interior', url: extractDocUrl(vPhotos.interior) || extractDocUrl(v.interiorPhotoUrl) || extractDocUrl(driver.vehicleInteriorUrl) || extractDocUrl(docs.vehicle_interior) }
+        ];
+
+        dpVehPhotosGallery.innerHTML = angles.map(ang => {
+            if (ang.url) {
+                return `
+                    <div style="background:#0b0f19; border:1px solid #1e293b; border-radius:8px; padding:8px; text-align:center;">
+                        <span style="font-size:11px; font-weight:700; color:#38bdf8; display:block; margin-bottom:6px;">${ang.label}</span>
+                        <div onclick="window.openImageLightbox('${escapeHtml(ang.url)}', '${ang.label} - ${escapeHtml(vehicleDesc)}')" style="cursor:pointer;">
+                            <img src="${escapeHtml(ang.url)}" alt="${ang.label}" style="width:100%; height:110px; object-fit:cover; border-radius:6px; border:1px solid #334155;" />
+                            <span style="display:block; margin-top:4px; font-size:10px; color:#38bdf8; font-weight:bold;">🔍 Ver HD</span>
+                        </div>
+                    </div>
+                `;
+            } else {
+                return `
+                    <div style="background:#0b0f19; border:1px dashed #334155; border-radius:8px; padding:12px; text-align:center; min-height:130px; display:flex; flex-direction:column; justify-content:center; align-items:center;">
+                        <span style="font-size:11px; font-weight:700; color:#64748b; display:block;">${ang.label}</span>
+                        <span style="font-size:10px; color:#475569; margin-top:4px;">No adjuntada</span>
+                    </div>
+                `;
+            }
+        }).join('');
+    }
+
+    // Pestaña 4: Documentos Oficiales (Fase 1 y 2)
+    const dpDocsGrid = document.getElementById('dpDocsGrid');
+    const dpDocsPercentage = document.getElementById('dpDocsPercentage');
+    if (dpDocsGrid) {
+        const licenseUrl = extractDocUrl(docs.license) || extractDocUrl(docs.licenseUrl) || extractDocUrl(driver.licenseUrl);
+        const registrationUrl = extractDocUrl(docs.registration) || extractDocUrl(docs.registrationUrl) || extractDocUrl(driver.registrationUrl);
+        const insuranceUrl = extractDocUrl(docs.insurance) || extractDocUrl(docs.insuranceUrl) || extractDocUrl(driver.insuranceUrl);
+        const addressProofUrl = extractDocUrl(docs.address_proof) || extractDocUrl(docs.addressProofUrl) || extractDocUrl(docs.proofOfAddress) || extractDocUrl(driver.proofOfAddressUrl);
+        const identificationUrl = extractDocUrl(docs.identification) || extractDocUrl(docs.identificationUrl) || extractDocUrl(docs.officialId) || extractDocUrl(driver.officialIdUrl);
+
+        const docList = [
+            { id: 'license', label: 'Licencia de Conducir', url: licenseUrl, exp: extractDocExpiry(docs.license, docs.licenseExp || driver.licenseExp), status: extractDocStatus(docs.license, docs.licenseStatus, !!licenseUrl) },
+            { id: 'registration', label: 'Registración del Vehículo', url: registrationUrl, exp: extractDocExpiry(docs.registration, docs.registrationExp || driver.registrationExp), status: extractDocStatus(docs.registration, docs.registrationStatus, !!registrationUrl) },
+            { id: 'insurance', label: 'Póliza de Seguro', url: insuranceUrl, exp: extractDocExpiry(docs.insurance, docs.insuranceExp || driver.insuranceExp), status: extractDocStatus(docs.insurance, docs.insuranceStatus, !!insuranceUrl) },
+            { id: 'address_proof', label: 'Comprobante de Domicilio', url: addressProofUrl, exp: null, status: extractDocStatus(docs.address_proof, docs.addressStatus, !!addressProofUrl) },
+            { id: 'identification', label: 'Identificación Oficial / SSN', url: identificationUrl, exp: null, status: extractDocStatus(docs.identification, docs.idStatus, !!identificationUrl) }
+        ];
+
+        let uploadedCount = 0;
+        dpDocsGrid.innerHTML = docList.map(docItem => {
+            const hasDoc = !!docItem.url;
+            if (hasDoc) uploadedCount++;
+
+            return `
+                <div style="background:#0f172a; border:1px solid ${hasDoc ? '#334155' : '#1e293b'}; border-radius:10px; padding:14px; display:flex; flex-direction:column; justify-content:space-between;">
+                    <div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                            <strong style="font-size:12px; color:#f8fafc;">${docItem.label}</strong>
+                            <span style="font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px; ${hasDoc ? 'background:#10b98120; color:#10b981; border:1px solid #10b98140;' : 'background:#ef444420; color:#ef4444; border:1px solid #ef444440;'}">
+                                ${hasDoc ? (docItem.status || 'SUBIDO') : 'FALTANTE'}
+                            </span>
+                        </div>
+                        ${docItem.exp ? `<div style="font-size:11px; color:#94a3b8; margin-bottom:6px;">📅 Vence: <strong>${escapeHtml(docItem.exp)}</strong></div>` : ''}
+                    </div>
+
+                    ${hasDoc ? `
+                        <div style="margin-top:8px;">
+                            <div onclick="window.openImageLightbox('${escapeHtml(docItem.url)}', '${docItem.label}')" style="cursor:pointer; color:#38bdf8; font-size:11px; font-weight:600; display:inline-flex; align-items:center; gap:4px; margin-bottom:6px;">
+                                <span>👁️ Inspeccionar Documento HD</span>
+                            </div>
+                            ${docItem.url.match(/\.(jpeg|jpg|png|webp)($|\?)/i) ? `
+                                <img src="${escapeHtml(docItem.url)}" alt="${docItem.label}" onclick="window.openImageLightbox('${escapeHtml(docItem.url)}', '${docItem.label}')" style="width:100%; height:90px; object-fit:cover; border-radius:6px; border:1px solid #334155; cursor:pointer;" />
+                            ` : ''}
+                        </div>
+                    ` : `
+                        <div style="margin-top:10px; color:#64748b; font-size:11px; font-style:italic;">
+                            Pendiente de subida por el taxista
+                        </div>
+                    `}
+                </div>
+            `;
+        }).join('');
+
+        const pct = Math.round((uploadedCount / docList.length) * 100);
+        if (dpDocsPercentage) {
+            dpDocsPercentage.textContent = `${pct}% Completado (${uploadedCount}/${docList.length})`;
+            dpDocsPercentage.style.color = (pct === 100) ? '#10b981' : (pct >= 60 ? '#f59e0b' : '#ef4444');
+        }
+    }
+
+    // Pestaña 5: Verificación
+    const dpStatusSelect = document.getElementById('dpStatusSelect');
+    const dpObservationsInput = document.getElementById('dpObservationsInput') || document.getElementById('dpObservations');
+    if (dpStatusSelect) dpStatusSelect.value = st;
+    if (dpObservationsInput) dpObservationsInput.value = driver.verificationNotes || driver.observations || '';
+
+    // Pestaña 6: Operación
+    const dpOpLiveStatus = document.getElementById('dpOpLiveStatus');
+    const dpOpTotalRides = document.getElementById('dpOpTotalRides');
+    const dpOpCompletedRides = document.getElementById('dpOpCompletedRides');
+    const dpOpTotalEarnings = document.getElementById('dpOpTotalEarnings') || document.getElementById('dpOpEarnings');
+    const dpOpLastGps = document.getElementById('dpOpLastGps') || document.getElementById('dpOpLastSeen');
+
+    if (dpOpLiveStatus) dpOpLiveStatus.innerHTML = driver.isOnline ? '<span style="color:#10b981;">🟢 En Línea</span>' : '<span style="color:#64748b;">⚪ Desconectado</span>';
+    if (dpOpTotalRides) dpOpTotalRides.textContent = driver.totalRides || 0;
+    if (dpOpCompletedRides) dpOpCompletedRides.textContent = driver.completedRides || driver.totalRides || 0;
+    if (dpOpTotalEarnings) dpOpTotalEarnings.textContent = `$${(driver.totalEarnings || 0).toFixed(2)}`;
+    const lastGpsTime = driver.lastLocationAt || (driver.lastUpdate ? new Date(driver.lastUpdate).getTime() : null);
+    if (dpOpLastGps) dpOpLastGps.textContent = lastGpsTime ? new Date(lastGpsTime).toLocaleString() : 'Reciente';
+
+    // Pestaña 7: Historial Administrativo
+    const dpHistoryTableBody = document.getElementById('dpHistoryTableBody');
+    if (dpHistoryTableBody) {
+        const historyList = driver.history || [];
+        if (historyList.length === 0) {
+            dpHistoryTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:16px; color:#64748b;">Sin historial registrado</td></tr>`;
+        } else {
+            dpHistoryTableBody.innerHTML = historyList.slice().reverse().map(h => `
+                <tr style="border-bottom:1px solid #1e293b;">
+                    <td style="padding:8px; color:#cbd5e1;">${new Date(h.timestamp || h.date).toLocaleString()}</td>
+                    <td style="padding:8px; font-weight:bold; color:#f8fafc;">${escapeHtml(h.event || h.action || 'Cambio')}</td>
+                    <td style="padding:8px;"><span style="background:#1e293b; padding:2px 6px; border-radius:4px; font-size:10px; text-transform:uppercase;">${escapeHtml(h.toStatus || h.status || '-')}</span></td>
+                    <td style="padding:8px; color:#38bdf8;">${escapeHtml(h.adminName || h.admin || h.by || 'Sistema')}</td>
+                    <td style="padding:8px; color:#94a3b8; font-size:11px;">${escapeHtml(h.notes || h.observations || '-')}</td>
+                </tr>
+            `).join('');
+        }
+    }
+
+    // Pestaña 8: Auditoría RBAC
+    const dpAuditTableBody = document.getElementById('dpAuditTableBody');
+    if (dpAuditTableBody) {
+        dpAuditTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:16px; color:#64748b;">Consultando registros de auditoría...</td></tr>`;
+        authFetch(`/api/admin/audit-logs?targetId=${driver.id}`)
+            .then(res => res.json())
+            .then(data => {
+                const logs = data.logs || [];
+                if (logs.length === 0) {
+                    dpAuditTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:16px; color:#64748b;">No hay registros de auditoría para este conductor.</td></tr>`;
+                } else {
+                    dpAuditTableBody.innerHTML = logs.map(l => `
+                        <tr style="border-bottom:1px solid #1e293b;">
+                            <td style="padding:8px; color:#cbd5e1;">${new Date(l.timestamp).toLocaleString()}</td>
+                            <td style="padding:8px; font-weight:bold; color:#f8fafc;">${escapeHtml(l.action)}</td>
+                            <td style="padding:8px; color:#38bdf8;">${escapeHtml(l.actorName || l.actorEmail || 'Admin')}</td>
+                            <td style="padding:8px; color:#f59e0b;">${escapeHtml(l.actorRole || 'admin')}</td>
+                            <td style="padding:8px; color:#94a3b8; font-size:11px;">${escapeHtml(l.notes || JSON.stringify(l.details || ''))}</td>
+                        </tr>
+                    `).join('');
+                }
+            })
+            .catch(() => {
+                dpAuditTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:16px; color:#64748b;">No se pudieron cargar los registros de auditoría.</td></tr>`;
+            });
+    }
+
+    // Mostrar pestaña personal por defecto
+    document.querySelectorAll('.dp-tab-btn').forEach(b => {
+        b.classList.remove('active');
+        b.style.background = '#1e293b';
+        b.style.color = '#94a3b8';
+    });
+    const firstTabBtn = document.querySelector('.dp-tab-btn[data-dptab="personal"]');
+    if (firstTabBtn) {
+        firstTabBtn.classList.add('active');
+        firstTabBtn.style.background = '#2563eb';
+        firstTabBtn.style.color = '#ffffff';
+    }
+
+    document.querySelectorAll('.dp-tab-pane').forEach(p => p.style.display = 'none');
+    const firstPane = document.getElementById('dpTabPersonal');
+    if (firstPane) firstPane.style.display = 'block';
+
+    modal.classList.remove('hidden');
+    modal.style.display = 'flex';
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+window.openDriverProfileModal = openDriverProfileModal;
+window.viewPendingDriver = openDriverProfileModal; // Compatibilidad regresiva
+
+export function setupDriverVerificationModal() {
+    const modal = document.getElementById('driverVerificationModal');
+    if (!modal) return;
+
+    const closeBtn = document.getElementById('btnCloseDriverProfile') || modal.querySelector('.close-modal');
     const closeModal = () => {
         modal.classList.add('hidden');
         modal.style.display = 'none';
-        currentDriver = null;
+        currentInspectedDriver = null;
     };
 
     closeBtn?.addEventListener('click', closeModal);
@@ -2774,88 +3641,2208 @@ function setupDriverVerificationModal() {
         if (e.target === modal) closeModal();
     });
 
-    approveBtn?.addEventListener('click', async () => {
-        if (!currentDriver) return;
-        approveBtn.disabled = true;
-        approveBtn.textContent = 'Aprobando...';
+    // Pestañas internas del modal (8 Pestañas)
+    document.querySelectorAll('.dp-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const tabKey = btn.dataset.dptab;
+            document.querySelectorAll('.dp-tab-btn').forEach(b => {
+                b.classList.remove('active');
+                b.style.background = '#1e293b';
+                b.style.color = '#94a3b8';
+            });
+            btn.classList.add('active');
+            btn.style.background = '#2563eb';
+            btn.style.color = '#ffffff';
+
+            document.querySelectorAll('.dp-tab-pane').forEach(p => p.style.display = 'none');
+            const targetPane = document.getElementById(`dpTab${tabKey.charAt(0).toUpperCase() + tabKey.slice(1)}`);
+            if (targetPane) targetPane.style.display = 'block';
+        });
+    });
+
+    // Helper para enviar actualización de estado al backend
+    const updateDriverStatusOnServer = async (newStatus, customMsg) => {
+        if (!currentInspectedDriver) return;
+        const driverId = currentInspectedDriver.id;
+        const notes = document.getElementById('dpObservationsInput')?.value?.trim() || document.getElementById('dpObservations')?.value?.trim() || '';
 
         try {
-            const driverRef = doc(db, "drivers", currentDriver.id);
-            await updateDoc(driverRef, {
-                approvalStatus: 'approved',
-                status: 'approved',
-                available: true,
-                isOnline: true,
-                approvedAt: new Date().toISOString()
-            });
-
-            // Remover de pendientes en estado local
-            state.pendingDrivers = state.pendingDrivers.filter(d => d.id !== currentDriver.id);
-
-            // Actualizar en lista activa
-            let active = state.drivers.find(d => d.id === currentDriver.id);
-            if (active) {
-                active.approvalStatus = 'approved';
-                active.status = 'available';
-                active.available = true;
-                active.isOnline = true;
-            } else {
-                state.drivers.push({
-                    ...currentDriver,
-                    approvalStatus: 'approved',
-                    status: 'available',
-                    available: true,
-                    isOnline: true
+            let serverOk = false;
+            try {
+                const res = await authFetch(`/api/admin/drivers/${driverId}/status`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status: newStatus, notes })
                 });
+                if (res.ok) {
+                    serverOk = true;
+                } else {
+                    const errData = await res.json().catch(() => ({}));
+                    console.warn('Backend status update warning:', errData.error || res.status);
+                }
+            } catch (apiErr) {
+                console.warn('Backend status update error:', apiErr);
             }
 
-            renderDriversList();
-            updateDriverSelectOptions();
-            updateStats();
+            // Sincronizar estado también directamente en Firestore para que la app del conductor se actualice de inmediato
+            let firestoreOk = false;
+            try {
+                await updateDoc(doc(db, 'drivers', driverId), {
+                    approvalStatus: newStatus,
+                    verificationStatus: newStatus,
+                    status: newStatus,
+                    verificationNotes: notes,
+                    updatedAt: new Date().toISOString()
+                });
+                firestoreOk = true;
+            } catch (fsErr) {
+                console.warn('Firestore status update warning:', fsErr);
+            }
 
-            showToast('Conductor Aprobado', `¡${currentDriver.name} ha sido aprobado con éxito! Ya puede conectarse permanentemente.`);
+            if (!serverOk && !firestoreOk) {
+                throw new Error('No se pudo guardar el cambio de estado ni en el servidor ni en Firestore.');
+            }
+
+            showToast('Estado Actualizado', customMsg || `Conductor ${newStatus.toUpperCase()}`);
+
+            // Actualizar estado en memoria
+            currentInspectedDriver.approvalStatus = newStatus;
+            currentInspectedDriver.status = (newStatus === 'approved') ? 'available' : newStatus;
+            currentInspectedDriver.verificationNotes = notes;
+
+            // Refrescar vistas
+            fetchAndRenderAdminDrivers();
             closeModal();
         } catch (err) {
-            console.error("Error aprobando conductor:", err);
-            alert("Error al aprobar conductor: " + err.message);
-        } finally {
-            approveBtn.disabled = false;
-            approveBtn.innerHTML = `<span>✓ Aprobar y Activar Conductor</span>`;
+            console.error('Error actualizando estado del conductor:', err);
+            alert(`No se pudo actualizar el estado: ${err.message}`);
+        }
+    };
+
+    // Cambio directo desde el selector de estado
+    document.getElementById('dpStatusSelect')?.addEventListener('change', (e) => {
+        const newStatus = e.target.value;
+        if (newStatus && confirm(`¿Deseas cambiar el estado a ${newStatus.toUpperCase()}?`)) {
+            updateDriverStatusOnServer(newStatus, `Estado actualizado a ${newStatus.toUpperCase()}`);
         }
     });
 
-    rejectBtn?.addEventListener('click', async () => {
-        if (!currentDriver) return;
-        if (!confirm(`¿Estás seguro de que deseas rechazar la solicitud de ${currentDriver.name}?`)) return;
+    // Acciones RBAC
+    document.getElementById('btnActionApprove')?.addEventListener('click', () => {
+        updateDriverStatusOnServer('approved', '¡Conductor APROBADO! Ya puede conectarse y recibir carreras.');
+    });
 
-        rejectBtn.disabled = true;
-        rejectBtn.textContent = 'Rechazando...';
+    document.getElementById('btnActionUnderReview')?.addEventListener('click', () => {
+        updateDriverStatusOnServer('under_review', 'Expediente marcado EN REVISIÓN.');
+    });
+
+    document.getElementById('btnActionMissingDocs')?.addEventListener('click', () => {
+        const notes = document.getElementById('dpObservationsInput')?.value?.trim() || document.getElementById('dpObservations')?.value?.trim();
+        if (!notes) {
+            alert('Por favor especifica en las observaciones cuáles documentos faltan antes de notificar al conductor.');
+            (document.getElementById('dpObservationsInput') || document.getElementById('dpObservations'))?.focus();
+            return;
+        }
+        updateDriverStatusOnServer('missing_docs', 'Solicitud de documentación enviada al conductor.');
+    });
+
+    document.getElementById('btnActionSuspend')?.addEventListener('click', () => {
+        if (!confirm(`¿Deseas suspender temporalmente al conductor ${currentInspectedDriver?.name}?`)) return;
+        updateDriverStatusOnServer('suspended', 'Conductor SUSPENDIDO de forma temporal.');
+    });
+
+    document.getElementById('btnActionBlock')?.addEventListener('click', () => {
+        if (!confirm(`¿BLOQUEAR permanentemente al conductor ${currentInspectedDriver?.name}?`)) return;
+        updateDriverStatusOnServer('blocked', 'Conductor BLOQUEADO en el sistema.');
+    });
+
+    document.getElementById('btnActionReject')?.addEventListener('click', () => {
+        if (!confirm(`¿Rechazar la solicitud de ingreso de ${currentInspectedDriver?.name}?`)) return;
+        updateDriverStatusOnServer('rejected', 'Solicitud de conductor RECHAZADA.');
+    });
+}
+
+// ============================================
+// MODAL VISOR DE IMÁGENES HD (LIGHTBOX) (Fase 3)
+// ============================================
+export function setupImageLightbox() {
+    const modal = document.getElementById('imageLightboxModal');
+    if (!modal) return;
+
+    window.openImageLightbox = function(imageUrl, caption) {
+        if (!imageUrl) return;
+        const img = document.getElementById('lightboxImage');
+        const cap = document.getElementById('lightboxCaption');
+        const link = document.getElementById('lightboxOriginalLink');
+        if (img) img.src = imageUrl;
+        if (cap) cap.textContent = caption || 'Fotografía de Inspección / Documento';
+        if (link) link.href = imageUrl;
+        modal.classList.remove('hidden');
+        modal.style.display = 'flex';
+    };
+
+    const closeLightbox = () => {
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+        const img = document.getElementById('lightboxImage');
+        if (img) img.src = '';
+    };
+
+    document.getElementById('btnCloseLightbox')?.addEventListener('click', closeLightbox);
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeLightbox();
+    });
+}
+
+// ============================================
+// CLIENTES ADMINISTRATIVOS (CENTRAL)
+// ============================================
+export async function fetchAndRenderAdminClients() {
+    try {
+        const res = await authFetch('/api/admin/clients');
+        if (!res.ok) throw new Error('Error consultando clientes');
+        const data = await res.json();
+        adminClientsData = Array.isArray(data) ? data : (data.clients || []);
+
+        // Actualizar KPIs
+        updateClientsKpis(adminClientsData);
+
+        // Renderizar tabla
+        filterAndRenderAdminClients();
+    } catch (err) {
+        console.warn('Error fetching admin clients:', err);
+    }
+}
+
+function updateClientsKpis(clients) {
+    const total = clients.length;
+    let vip = 0;
+    let active = 0;
+
+    clients.forEach(c => {
+        const s = (c.status || 'active').toLowerCase();
+        if (s === 'vip') vip++;
+        if (s === 'active' || s === 'vip') active++;
+    });
+
+    const kpiTotal = document.getElementById('kpiClientsTotal');
+    const kpiVip = document.getElementById('kpiClientsVip');
+    const kpiActive = document.getElementById('kpiClientsActive');
+
+    if (kpiTotal) kpiTotal.textContent = total;
+    if (kpiVip) kpiVip.textContent = vip;
+    if (kpiActive) kpiActive.textContent = active;
+}
+
+function filterAndRenderAdminClients() {
+    const tableBody = document.getElementById('clientsTableBody');
+    if (!tableBody) return;
+
+    const q = (document.getElementById('clientSearchInput')?.value || '').toLowerCase().trim();
+    const statusFilter = document.getElementById('clientStatusFilter')?.value || 'all';
+
+    const filtered = adminClientsData.filter(c => {
+        const s = (c.status || 'active').toLowerCase();
+        if (statusFilter !== 'all' && s !== statusFilter) return false;
+
+        if (q) {
+            const name = (c.name || '').toLowerCase();
+            const phone = (c.phone || '').toLowerCase();
+            const addr = (c.defaultAddress || c.address || '').toLowerCase();
+            const id = (c.id || '').toLowerCase();
+
+            const matches = name.includes(q) || phone.includes(q) || addr.includes(q) || id.includes(q);
+            if (!matches) return false;
+        }
+        return true;
+    });
+
+    if (filtered.length === 0) {
+        tableBody.innerHTML = `
+            <tr>
+                <td colspan="7" style="padding:32px; text-align:center; color:#64748b;">
+                    No se encontraron clientes con los filtros indicados.
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    tableBody.innerHTML = filtered.map(c => {
+        const st = (c.status || 'active').toLowerCase();
+        const isVip = st === 'vip';
+        const isBlocked = st === 'blocked';
+        const statusBadge = isVip 
+            ? '<span style="background:rgba(245, 158, 11, 0.15); color:#f59e0b; border:1px solid #f59e0b; padding:2px 8px; border-radius:6px; font-size:10px; font-weight:700;">⭐ VIP</span>'
+            : (isBlocked 
+                ? '<span style="background:rgba(239, 68, 68, 0.15); color:#ef4444; border:1px solid #ef4444; padding:2px 8px; border-radius:6px; font-size:10px; font-weight:700;">BLOQUEADO</span>'
+                : '<span style="background:rgba(16, 185, 129, 0.15); color:#10b981; border:1px solid #10b981; padding:2px 8px; border-radius:6px; font-size:10px; font-weight:700;">ACTIVO</span>');
+
+        const lastRideStr = c.lastRideAt ? new Date(c.lastRideAt).toLocaleDateString() : 'Sin viajes';
+        const totalSpentStr = `$${(c.totalSpent || 0).toFixed(2)}`;
+        const habitualAddr = c.defaultAddress || c.address || 'No especificada';
+
+        return `
+            <tr style="border-bottom:1px solid #1e293b; transition:background 0.15s;" onmouseover="this.style.background='rgba(30, 41, 59, 0.4)'" onmouseout="this.style.background='transparent'">
+                <td style="padding:14px 16px;">
+                    <div style="display:flex; align-items:center; gap:12px;">
+                        <div style="width:36px; height:36px; border-radius:50%; background:#2563eb; color:#fff; display:flex; align-items:center; justify-content:center; font-weight:bold; font-size:13px; flex-shrink:0;">
+                            ${getInitials(c.name)}
+                        </div>
+                        <div>
+                            <div style="font-weight:700; color:#f8fafc; font-size:13px;">${escapeHtml(c.name || 'Cliente')}</div>
+                            <div style="color:#64748b; font-size:10px;">ID: ${escapeHtml(c.id)}</div>
+                        </div>
+                    </div>
+                </td>
+                <td style="padding:14px 16px; font-size:12px; color:#cbd5e1; font-weight:600;">
+                    ${escapeHtml(c.phone || '-')}
+                </td>
+                <td style="padding:14px 16px; font-size:12px; color:#94a3b8; max-width:200px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                    ${escapeHtml(habitualAddr)}
+                </td>
+                <td style="padding:14px 16px; text-align:center;">
+                    <span style="background:#0f172a; border:1px solid #334155; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:700; color:#38bdf8;">
+                        ${c.totalRides || 0}
+                    </span>
+                </td>
+                <td style="padding:14px 16px; font-size:11px; color:#94a3b8;">
+                    ${lastRideStr}
+                </td>
+                <td style="padding:14px 16px; font-size:13px; font-weight:800; color:#10b981;">
+                    ${totalSpentStr}
+                </td>
+                <td style="padding:14px 16px;">
+                    ${statusBadge}
+                </td>
+                <td style="padding:14px 16px; text-align:right;">
+                    <div style="display:flex; gap:6px; justify-content:flex-end;">
+                        <button type="button" onclick="window.dispatchRideForClient('${c.id}')" style="background:#0f172a; color:#38bdf8; border:1px solid #38bdf8; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">
+                            + Viaje
+                        </button>
+                        <button type="button" onclick="window.openClientDetailModal('${c.id}')" style="background:#2563eb; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11px; font-weight:bold; cursor:pointer;">
+                            Ficha
+                        </button>
+                    </div>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+// Iniciar despacho directo para un cliente
+window.dispatchRideForClient = function(clientId) {
+    const client = adminClientsData.find(c => c.id === clientId);
+    if (!client) return;
+
+    window.switchView('dispatch');
+
+    const customerName = document.getElementById('customerName');
+    const customerPhone = document.getElementById('customerPhone');
+    const pickupAddress = document.getElementById('pickupAddress');
+
+    if (customerName) customerName.value = client.name || '';
+    if (customerPhone) customerPhone.value = client.phone || '';
+    if (pickupAddress && (client.defaultAddress || client.address)) {
+        pickupAddress.value = client.defaultAddress || client.address;
+    }
+
+    pickupAddress?.focus();
+    showToast('Cliente Cargado', `Datos de ${client.name} autocompletados en el formulario de despacho.`);
+};
+
+// Modal de Detalle de Cliente (Fases 6 y 7)
+window.openClientDetailModal = function(clientId) {
+    const modal = document.getElementById('clientDetailModal');
+    if (!modal) return;
+
+    const client = adminClientsData.find(c => c.id === clientId);
+    if (!client) return;
+
+    currentInspectedClient = client;
+
+    const cdAvatar = document.getElementById('cdAvatar');
+    const cdName = document.getElementById('cdName');
+    const cdPhone = document.getElementById('cdPhone');
+    const cdEmail = document.getElementById('cdEmail');
+    const cdAddress = document.getElementById('cdAddress');
+    const cdCityStateZip = document.getElementById('cdCityStateZip');
+    const cdCreatedAt = document.getElementById('cdCreatedAt');
+    const cdLastRideDate = document.getElementById('cdLastRideDate');
+    const cdLastDriver = document.getElementById('cdLastDriver');
+    const cdTotalRides = document.getElementById('cdTotalRides');
+    const cdTotalSpent = document.getElementById('cdTotalSpent');
+    const cdStatusBadge = document.getElementById('cdStatusBadge');
+    const cdNotesText = document.getElementById('cdNotesText');
+    const cdRidesTableBody = document.getElementById('cdRidesTableBody');
+
+    if (cdAvatar) cdAvatar.textContent = getInitials(client.name);
+    if (cdName) cdName.textContent = client.name || 'Cliente';
+    if (cdPhone) cdPhone.textContent = `📞 ${client.phone || 'Sin teléfono'}`;
+    if (cdEmail) cdEmail.textContent = client.email || 'No registrado';
+    if (cdAddress) cdAddress.textContent = client.address || client.defaultAddress || 'No registrada';
+    if (cdCityStateZip) cdCityStateZip.textContent = `${client.city || ''} ${client.state || ''} ${client.zip || ''}`.trim() || '-';
+    if (cdCreatedAt) cdCreatedAt.textContent = client.createdAt ? new Date(client.createdAt).toLocaleDateString() : '-';
+    if (cdTotalRides) cdTotalRides.textContent = client.totalRides || 0;
+    if (cdTotalSpent) cdTotalSpent.textContent = `$${(client.totalSpent || 0).toFixed(2)}`;
+
+    const isVip = client.status === 'vip';
+    if (cdStatusBadge) {
+        cdStatusBadge.innerHTML = isVip
+            ? `<span style="color:#f59e0b; font-weight:bold;">⭐ VIP</span>`
+            : `<span style="color:#10b981; font-weight:bold;">Activo</span>`;
+    }
+
+    if (cdNotesText) {
+        cdNotesText.value = client.notes || '';
+    }
+
+    // Consultar historial de carreras del backend (Fase 6)
+    if (cdRidesTableBody) {
+        cdRidesTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:18px; color:#64748b;">Cargando historial de carreras...</td></tr>`;
+        authFetch(`/api/admin/clients/${clientId}/rides`)
+            .then(res => res.json())
+            .then(data => {
+                const stats = data.stats || {};
+                if (cdTotalRides && stats.totalRides !== undefined) cdTotalRides.textContent = stats.totalRides;
+                if (cdTotalSpent && stats.totalSpent !== undefined) cdTotalSpent.textContent = `$${stats.totalSpent.toFixed(2)}`;
+                if (cdLastRideDate) cdLastRideDate.textContent = stats.lastRide ? new Date(stats.lastRide).toLocaleString() : 'Sin viajes';
+                if (cdLastDriver) cdLastDriver.textContent = stats.lastDriver || 'Ninguno';
+
+                const rides = data.rides || [];
+                if (rides.length === 0) {
+                    cdRidesTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:18px; color:#64748b;">No hay carreras registradas para este cliente.</td></tr>`;
+                } else {
+                    cdRidesTableBody.innerHTML = rides.map(r => `
+                        <tr style="border-bottom:1px solid #1e293b;">
+                            <td style="padding:10px 12px; color:#cbd5e1;">${escapeHtml(r.date)} <span style="font-size:10px; color:#64748b;">${escapeHtml(r.time)}</span></td>
+                            <td style="padding:10px 12px; color:#f8fafc; font-weight:600;">${escapeHtml(r.origin)}</td>
+                            <td style="padding:10px 12px; color:#f8fafc; font-weight:600;">${escapeHtml(r.destination)}</td>
+                            <td style="padding:10px 12px; color:#38bdf8;">${escapeHtml(r.driver)} <span style="font-size:10px; color:#94a3b8;">(${escapeHtml(r.vehicle)})</span></td>
+                            <td style="padding:10px 12px; text-align:right; font-weight:700; color:#10b981;">$${parseFloat(r.fare || 0).toFixed(2)}</td>
+                            <td style="padding:10px 12px; text-align:center;"><span style="background:#1e293b; padding:2px 6px; border-radius:4px; font-size:10px; text-transform:uppercase;">${escapeHtml(r.status)}</span></td>
+                        </tr>
+                    `).join('');
+                }
+            })
+            .catch(err => {
+                console.warn('Error fetching client rides:', err);
+                cdRidesTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:18px; color:#ef4444;">Error al cargar historial.</td></tr>`;
+            });
+    }
+
+    modal.classList.remove('hidden');
+    modal.style.display = 'flex';
+};
+
+// Botón + VIAJE desde la ficha del cliente (Fase 7)
+document.getElementById('btnCdCreateRide')?.addEventListener('click', () => {
+    if (!currentInspectedClient) return;
+    const clientId = currentInspectedClient.id;
+    const modal = document.getElementById('clientDetailModal');
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+    }
+    window.dispatchRideForClient(clientId);
+});
+
+// Cerrar Modal Detalle Cliente y Guardar Notas
+document.getElementById('btnCloseClientDetail')?.addEventListener('click', () => {
+    const modal = document.getElementById('clientDetailModal');
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+        currentInspectedClient = null;
+    }
+});
+
+document.getElementById('btnSaveClientNotes')?.addEventListener('click', async () => {
+    if (!currentInspectedClient) return;
+    const notes = document.getElementById('cdNotesText')?.value || '';
+
+    try {
+        const res = await authFetch(`/api/admin/clients/${currentInspectedClient.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ notes })
+        });
+
+        if (!res.ok) throw new Error('Error al guardar notas');
+        currentInspectedClient.notes = notes;
+        showToast('Notas Guardadas', 'Las observaciones del cliente han sido actualizadas.');
+    } catch (err) {
+        console.error('Error guardando notas de cliente:', err);
+        alert('No se pudo guardar la nota: ' + err.message);
+    }
+});
+
+// Modal Registrar Nuevo Cliente
+export function setupNewClientModal() {
+    const modal = document.getElementById('newClientModal');
+    if (!modal) return;
+
+    const openBtn = document.getElementById('btnOpenNewClientModal');
+    const closeBtns = modal.querySelectorAll('.close-new-client-modal');
+    const submitBtn = document.getElementById('btnSaveNewClient');
+
+    const closeModal = () => {
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+    };
+
+    openBtn?.addEventListener('click', () => {
+        modal.classList.remove('hidden');
+        modal.style.display = 'flex';
+        document.getElementById('newClientName')?.focus();
+    });
+
+    closeBtns.forEach(b => b.addEventListener('click', closeModal));
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModal();
+    });
+
+    submitBtn?.addEventListener('click', async () => {
+        const name = document.getElementById('newClientName')?.value?.trim();
+        const phone = document.getElementById('newClientPhone')?.value?.trim();
+        const address = document.getElementById('newClientAddress')?.value?.trim();
+        const notes = document.getElementById('newClientNotes')?.value?.trim();
+        const status = document.getElementById('newClientStatus')?.value || 'active';
+
+        if (!name || !phone) {
+            alert('Por favor ingresa nombre y teléfono del cliente.');
+            return;
+        }
+
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Guardando...';
 
         try {
-            const driverRef = doc(db, "drivers", currentDriver.id);
-            await updateDoc(driverRef, {
-                approvalStatus: 'rejected',
-                status: 'rejected',
-                available: false,
-                isOnline: false,
-                rejectedAt: new Date().toISOString()
+            const res = await authFetch('/api/admin/clients', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name, phone, address, notes, status })
             });
 
-            state.pendingDrivers = state.pendingDrivers.filter(d => d.id !== currentDriver.id);
-            state.drivers = state.drivers.filter(d => d.id !== currentDriver.id);
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                throw new Error(errData.error || 'Error al registrar cliente');
+            }
 
-            renderDriversList();
-            updateDriverSelectOptions();
-            updateStats();
-
-            showToast('Conductor Rechazado', `La solicitud de ${currentDriver.name} fue rechazada.`);
+            showToast('Cliente Registrado', `¡${name} fue agregado exitosamente a la cartera!`);
             closeModal();
+
+            // Limpiar inputs
+            document.getElementById('newClientName').value = '';
+            document.getElementById('newClientPhone').value = '';
+            document.getElementById('newClientAddress').value = '';
+            document.getElementById('newClientNotes').value = '';
+
+            // Refrescar lista
+            fetchAndRenderAdminClients();
         } catch (err) {
-            console.error("Error rechazando conductor:", err);
-            alert("Error al rechazar conductor: " + err.message);
+            console.error('Error registrando cliente:', err);
+            alert('No se pudo registrar el cliente: ' + err.message);
         } finally {
-            rejectBtn.disabled = false;
-            rejectBtn.textContent = 'Rechazar Solicitud';
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Guardar Cliente';
+        }
+    });
+}
+
+// ============================================
+// CONFIGURACIÓN ADMINISTRATIVA Y PEAJES (FASE 4)
+// ============================================
+
+let currentSystemConfig = null;
+let currentTollsData = [];
+let pendingConfigAction = null;
+
+export async function fetchAndRenderAdminConfig() {
+    try {
+        const res = await authFetch('/api/admin/config');
+        if (!res.ok) throw new Error('Error al consultar configuración');
+        const data = await res.json();
+        currentSystemConfig = data.config;
+
+        renderConfigValues(currentSystemConfig);
+        applyConfigRbacPermissions();
+    } catch (err) {
+        console.error('Error fetching admin config:', err);
+        showToast('Error', 'No se pudo cargar la configuración administrativa.');
+    }
+}
+
+export function renderConfigValues(cfg) {
+    if (!cfg) return;
+    currentSystemConfig = cfg;
+
+    // 1. Tarifas
+    if (cfg.fare) {
+        const base = document.getElementById('cfgBaseFare');
+        const km = document.getElementById('cfgPricePerKm');
+        const min = document.getElementById('cfgPricePerMinute');
+        const minimum = document.getElementById('cfgMinimumFare');
+        if (base) base.value = Number(cfg.fare.baseFare).toFixed(2);
+        if (km) km.value = Number(cfg.fare.pricePerKm).toFixed(2);
+        if (min) min.value = Number(cfg.fare.pricePerMinute).toFixed(2);
+        if (minimum) minimum.value = Number(cfg.fare.minimumFare).toFixed(2);
+    }
+
+    // 2. Espera
+    if (cfg.waiting) {
+        const freeW = document.getElementById('cfgFreeWaitingMinutes');
+        const priceW = document.getElementById('cfgWaitingPricePerMinute');
+        if (freeW) freeW.value = cfg.waiting.freeWaitingMinutes;
+        if (priceW) priceW.value = Number(cfg.waiting.waitingPricePerMinute).toFixed(2);
+    }
+
+    // 3. Comisión
+    if (cfg.commission) {
+        const rate = document.getElementById('cfgCommissionRate');
+        if (rate) rate.value = Number(cfg.commission.commissionRate).toFixed(2);
+    }
+
+    // 4. Peajes
+    if (Array.isArray(cfg.tolls)) {
+        currentTollsData = cfg.tolls;
+        renderTollsTable(currentTollsData);
+    }
+
+    // 5. Operación
+    if (cfg.operation) {
+        const timeout = document.getElementById('cfgOfferTimeoutSeconds');
+        const lead = document.getElementById('cfgDefaultLeadTimeMinutes');
+        if (timeout) timeout.value = cfg.operation.offerTimeoutSeconds;
+        if (lead) lead.value = cfg.operation.defaultLeadTimeMinutes;
+    }
+}
+
+export function applyConfigRbacPermissions() {
+    const isAdmin = (currentUserRole === 'admin');
+    const rbacBadge = document.getElementById('configRbacBadge');
+    const roleText = document.getElementById('configRbacRoleText');
+    const resetBtn = document.getElementById('btnResetConfigDefaults');
+    const addTollBtn = document.getElementById('btnOpenAddTollModal');
+
+    if (roleText) {
+        roleText.textContent = isAdmin ? 'ROL: ADMIN' : `ROL: ${currentUserRole.toUpperCase()} (SOLO LECTURA)`;
+    }
+    if (rbacBadge) {
+        const dot = rbacBadge.querySelector('span:first-child');
+        if (dot) dot.style.background = isAdmin ? '#10b981' : '#f59e0b';
+    }
+
+    // Deshabilitar o habilitar inputs y botones de guardado
+    const inputs = document.querySelectorAll('#viewConfig input, #viewConfig select');
+    inputs.forEach(input => {
+        input.disabled = !isAdmin;
+        input.style.opacity = isAdmin ? '1' : '0.75';
+    });
+
+    const saveBtns = document.querySelectorAll('#viewConfig .btn-save-config');
+    saveBtns.forEach(btn => {
+        btn.disabled = !isAdmin;
+        btn.style.opacity = isAdmin ? '1' : '0.4';
+        btn.style.cursor = isAdmin ? 'pointer' : 'not-allowed';
+        if (!isAdmin) {
+            btn.title = 'Requiere permisos de Administrador para modificar';
+        } else {
+            btn.removeAttribute('title');
+        }
+    });
+
+    if (resetBtn) {
+        resetBtn.disabled = !isAdmin;
+        resetBtn.style.opacity = isAdmin ? '1' : '0.4';
+        resetBtn.style.cursor = isAdmin ? 'pointer' : 'not-allowed';
+    }
+    if (addTollBtn) {
+        addTollBtn.style.display = isAdmin ? 'flex' : 'none';
+    }
+}
+
+export async function fetchAndRenderAdminTolls() {
+    try {
+        const res = await authFetch('/api/admin/tolls');
+        if (!res.ok) throw new Error('Error al consultar peajes');
+        const data = await res.json();
+        currentTollsData = Array.isArray(data) ? data : (data.tolls || []);
+        renderTollsTable(currentTollsData);
+    } catch (err) {
+        console.error('Error fetching tolls:', err);
+    }
+}
+
+export function renderTollsTable(tolls) {
+    const tbody = document.getElementById('configTollsTableBody');
+    if (!tbody) return;
+
+    if (!Array.isArray(tolls) || tolls.length === 0) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="4" style="text-align:center; padding:32px; color:#64748b;">
+                    No hay peajes predefinidos registrados en el sistema.
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    const isAdmin = (currentUserRole === 'admin');
+
+    tbody.innerHTML = tolls.map(toll => {
+        const statusBadge = toll.active
+            ? `<span style="background:rgba(16,185,129,0.15); color:#10b981; border:1px solid #10b981; padding:2px 8px; border-radius:6px; font-size:11px; font-weight:700;">ACTIVO</span>`
+            : `<span style="background:rgba(239,68,68,0.15); color:#ef4444; border:1px solid #ef4444; padding:2px 8px; border-radius:6px; font-size:11px; font-weight:700;">INACTIVO</span>`;
+
+        const actionButtons = isAdmin ? `
+            <div style="display:flex; justify-content:flex-end; gap:6px;">
+                <button type="button" class="btn-toggle-toll" data-id="${escapeHtml(toll.id)}" data-active="${toll.active ? 'false' : 'true'}" style="background:#0f172a; border:1px solid #334155; color:#94a3b8; padding:5px 9px; border-radius:6px; font-size:11px; cursor:pointer;" title="${toll.active ? 'Desactivar' : 'Activar'}">
+                    ${toll.active ? 'Desactivar' : 'Activar'}
+                </button>
+                <button type="button" class="btn-edit-toll" data-id="${escapeHtml(toll.id)}" data-name="${escapeHtml(toll.name)}" data-amount="${toll.amount}" data-active="${toll.active}" style="background:#2563eb; color:#fff; border:none; padding:5px 9px; border-radius:6px; font-size:11px; font-weight:600; cursor:pointer;">
+                    Editar
+                </button>
+                <button type="button" class="btn-delete-toll" data-id="${escapeHtml(toll.id)}" data-name="${escapeHtml(toll.name)}" style="background:#dc2626; color:#fff; border:none; padding:5px 9px; border-radius:6px; font-size:11px; font-weight:600; cursor:pointer;">
+                    Eliminar
+                </button>
+            </div>
+        ` : `<span style="color:#64748b; font-size:11px;">Solo lectura</span>`;
+
+        return `
+            <tr style="border-bottom:1px solid #1e293b; transition:background 0.15s;" onmouseover="this.style.background='rgba(30, 41, 59, 0.4)'" onmouseout="this.style.background='transparent'">
+                <td style="padding:14px 16px; font-weight:600; color:#f8fafc;">
+                    ${escapeHtml(toll.name)}
+                </td>
+                <td style="padding:14px 16px; font-weight:700; color:#38bdf8; font-size:14px;">
+                    $${Number(toll.amount).toFixed(2)}
+                </td>
+                <td style="padding:14px 16px;">
+                    ${statusBadge}
+                </td>
+                <td style="padding:14px 16px; text-align:right;">
+                    ${actionButtons}
+                </td>
+            </tr>
+        `;
+    }).join('');
+
+    if (isAdmin) {
+        tbody.querySelectorAll('.btn-toggle-toll').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const id = btn.getAttribute('data-id');
+                const active = btn.getAttribute('data-active') === 'true';
+                try {
+                    const res = await authFetch(`/api/admin/tolls/${id}`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ active })
+                    });
+                    if (!res.ok) throw new Error('Error al cambiar estado del peaje');
+                    fetchAndRenderAdminTolls();
+                    showToast('Peaje Actualizado', `Estado cambiado a ${active ? 'Activo' : 'Inactivo'}`);
+                } catch (err) {
+                    alert('Error: ' + err.message);
+                }
+            });
+        });
+
+        tbody.querySelectorAll('.btn-edit-toll').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.getAttribute('data-id');
+                const name = btn.getAttribute('data-name');
+                const amount = btn.getAttribute('data-amount');
+                const active = btn.getAttribute('data-active') === 'true';
+                openTollModal({ id, name, amount, active });
+            });
+        });
+
+        tbody.querySelectorAll('.btn-delete-toll').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const id = btn.getAttribute('data-id');
+                const name = btn.getAttribute('data-name');
+                if (!confirm(`¿Eliminar definitivamente el peaje "${name}" del catálogo?`)) return;
+                try {
+                    const res = await authFetch(`/api/admin/tolls/${id}`, {
+                        method: 'DELETE'
+                    });
+                    if (!res.ok) throw new Error('Error al eliminar peaje');
+                    fetchAndRenderAdminTolls();
+                    showToast('Peaje Eliminado', `El peaje "${name}" fue retirado del catálogo.`);
+                } catch (err) {
+                    alert('Error: ' + err.message);
+                }
+            });
+        });
+    }
+}
+
+function openTollModal(toll = null) {
+    const modal = document.getElementById('tollModal');
+    const title = document.getElementById('tollModalTitle');
+    const formId = document.getElementById('tollFormId');
+    const formName = document.getElementById('tollFormName');
+    const formAmount = document.getElementById('tollFormAmount');
+    const formActive = document.getElementById('tollFormActive');
+
+    if (!modal) return;
+
+    if (toll) {
+        if (title) title.innerHTML = `<i data-lucide="milestone"></i> Editar Peaje Predefinido`;
+        if (formId) formId.value = toll.id;
+        if (formName) formName.value = toll.name;
+        if (formAmount) formAmount.value = toll.amount;
+        if (formActive) formActive.value = String(toll.active);
+    } else {
+        if (title) title.innerHTML = `<i data-lucide="milestone"></i> Agregar Peaje Predefinido`;
+        if (formId) formId.value = '';
+        if (formName) formName.value = '';
+        if (formAmount) formAmount.value = '';
+        if (formActive) formActive.value = 'true';
+    }
+
+    modal.classList.remove('hidden');
+    modal.style.display = 'flex';
+    formName?.focus();
+    if (window.lucide) window.lucide.createIcons();
+}
+
+function closeTollModal() {
+    const modal = document.getElementById('tollModal');
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+    }
+}
+
+export async function fetchAndRenderConfigAuditLogs() {
+    const tbody = document.getElementById('configAuditTableBody');
+    if (!tbody) return;
+
+    try {
+        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding:24px; color:#64748b;">Cargando registros...</td></tr>`;
+        const res = await authFetch('/api/admin/audit-logs?targetType=config&limit=50');
+        if (!res.ok) throw new Error('Error al consultar historial de auditoría');
+        const logs = await res.json();
+
+        if (!Array.isArray(logs) || logs.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding:24px; color:#64748b;">No hay registros de auditoría de configuración registrados.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = logs.map(entry => {
+            const dateStr = entry.timestamp ? new Date(entry.timestamp).toLocaleString() : '-';
+            const actorName = entry.actor?.name || entry.actor?.email || 'admin';
+            const actorRole = (entry.actor?.role || 'admin').toUpperCase();
+
+            let actionBadge = `<span style="background:#1e293b; color:#94a3b8; padding:2px 6px; border-radius:4px; font-size:10px; font-weight:700;">${escapeHtml(entry.action)}</span>`;
+            if (entry.action === 'CONFIG_UPDATED') {
+                actionBadge = `<span style="background:rgba(56,189,248,0.15); color:#38bdf8; border:1px solid #38bdf8; padding:2px 6px; border-radius:4px; font-size:10px; font-weight:700;">CONFIG ACTUALIZADA</span>`;
+            } else if (entry.action === 'CONFIG_RESET_DEFAULTS') {
+                actionBadge = `<span style="background:rgba(239,68,68,0.15); color:#ef4444; border:1px solid #ef4444; padding:2px 6px; border-radius:4px; font-size:10px; font-weight:700;">VALORES POR DEFECTO</span>`;
+            } else if (entry.action && entry.action.startsWith('TOLL_')) {
+                actionBadge = `<span style="background:rgba(16,185,129,0.15); color:#10b981; border:1px solid #10b981; padding:2px 6px; border-radius:4px; font-size:10px; font-weight:700;">${escapeHtml(entry.action)}</span>`;
+            }
+
+            return `
+                <tr style="border-bottom:1px solid #1e293b;">
+                    <td style="padding:12px 16px; font-size:12px; color:#94a3b8; white-space:nowrap;">${dateStr}</td>
+                    <td style="padding:12px 16px; font-size:12px;">
+                        <span style="font-weight:600; color:#f8fafc;">${escapeHtml(actorName)}</span>
+                        <span style="font-size:10px; color:#64748b; margin-left:4px;">(${actorRole})</span>
+                    </td>
+                    <td style="padding:12px 16px;">${actionBadge}</td>
+                    <td style="padding:12px 16px; font-size:12px; color:#cbd5e1;">${escapeHtml(entry.observations || JSON.stringify(entry.details || {}))}</td>
+                </tr>
+            `;
+        }).join('');
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; padding:24px; color:#ef4444;">Error cargando auditoría: ${escapeHtml(err.message)}</td></tr>`;
+    }
+}
+
+function openConfigConfirmModal(message, onConfirmCallback) {
+    const modal = document.getElementById('configConfirmModal');
+    const msgEl = document.getElementById('configConfirmMessage');
+    if (!modal) return;
+
+    if (msgEl) msgEl.textContent = message;
+    pendingConfigAction = onConfirmCallback;
+
+    modal.classList.remove('hidden');
+    modal.style.display = 'flex';
+}
+
+function closeConfigConfirmModal() {
+    const modal = document.getElementById('configConfirmModal');
+    if (modal) {
+        modal.classList.add('hidden');
+        modal.style.display = 'none';
+    }
+    pendingConfigAction = null;
+}
+
+export function setupAdminConfigModule() {
+    // 1. Pestañas de configuración
+    const tabBtns = document.querySelectorAll('.config-tab-btn');
+    const tabContents = {
+        fares: document.getElementById('configTabFares'),
+        waiting: document.getElementById('configTabWaiting'),
+        commission: document.getElementById('configTabCommission'),
+        tolls: document.getElementById('configTabTolls'),
+        operation: document.getElementById('configTabOperation'),
+        audit: document.getElementById('configTabAudit')
+    };
+
+    tabBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+            const targetTab = btn.getAttribute('data-tab');
+
+            tabBtns.forEach(b => {
+                b.classList.remove('active');
+                b.style.background = '#1e293b';
+                b.style.color = '#94a3b8';
+            });
+            btn.classList.add('active');
+            btn.style.background = '#2563eb';
+            btn.style.color = '#fff';
+
+            Object.entries(tabContents).forEach(([tabKey, el]) => {
+                if (el) el.style.display = (tabKey === targetTab) ? 'block' : 'none';
+            });
+
+            if (targetTab === 'tolls') {
+                fetchAndRenderAdminTolls();
+            } else if (targetTab === 'audit') {
+                fetchAndRenderConfigAuditLogs();
+            }
+        });
+    });
+
+    // 2. Modal confirmación listeners
+    document.getElementById('btnCancelConfigConfirm')?.addEventListener('click', closeConfigConfirmModal);
+    document.getElementById('btnAcceptConfigConfirm')?.addEventListener('click', async () => {
+        if (typeof pendingConfigAction === 'function') {
+            const action = pendingConfigAction;
+            closeConfigConfirmModal();
+            await action();
+        }
+    });
+
+    // 3. Formulario Tarifas
+    document.getElementById('formConfigFares')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const baseFare = parseFloat(document.getElementById('cfgBaseFare')?.value);
+        const pricePerKm = parseFloat(document.getElementById('cfgPricePerKm')?.value);
+        const pricePerMinute = parseFloat(document.getElementById('cfgPricePerMinute')?.value);
+        const minimumFare = parseFloat(document.getElementById('cfgMinimumFare')?.value);
+
+        if (isNaN(baseFare) || isNaN(pricePerKm) || isNaN(pricePerMinute) || isNaN(minimumFare)) {
+            alert('Por favor completa todos los campos de tarifas con valores numéricos válidos.');
+            return;
+        }
+
+        openConfigConfirmModal(
+            `¿Confirmas actualizar las tarifas oficiales a: Base $${baseFare.toFixed(2)}, $${pricePerKm.toFixed(2)}/km, $${pricePerMinute.toFixed(2)}/min, Mínima $${minimumFare.toFixed(2)}?`,
+            async () => {
+                try {
+                    const res = await authFetch('/api/admin/config', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            fare: { baseFare, pricePerKm, pricePerMinute, minimumFare },
+                            reason: `Tarifas actualizadas por administración: Base=$${baseFare}, KM=$${pricePerKm}, Min=$${pricePerMinute}, Minima=$${minimumFare}`
+                        })
+                    });
+                    if (!res.ok) {
+                        const err = await res.json().catch(() => ({}));
+                        throw new Error(err.error || 'Error al guardar tarifas');
+                    }
+                    showToast('Tarifas Actualizadas', 'Los nuevos parámetros de tarifas ya están vigentes para nuevas carreras.');
+                    fetchAndRenderAdminConfig();
+                } catch (err) {
+                    alert('Error guardando tarifas: ' + err.message);
+                }
+            }
+        );
+    });
+
+    // 4. Formulario Tiempo de Espera
+    document.getElementById('formConfigWaiting')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const freeWaitingMinutes = parseInt(document.getElementById('cfgFreeWaitingMinutes')?.value, 10);
+        const waitingPricePerMinute = parseFloat(document.getElementById('cfgWaitingPricePerMinute')?.value);
+
+        if (isNaN(freeWaitingMinutes) || isNaN(waitingPricePerMinute)) {
+            alert('Por favor completa los campos de tiempo de espera con valores numéricos válidos.');
+            return;
+        }
+
+        openConfigConfirmModal(
+            `¿Confirmas actualizar las reglas de espera a: ${freeWaitingMinutes} min gratis de cortesía y $${waitingPricePerMinute.toFixed(2)} por minuto cobrable?`,
+            async () => {
+                try {
+                    const res = await authFetch('/api/admin/config', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            waiting: { freeWaitingMinutes, waitingPricePerMinute },
+                            reason: `Reglas de espera actualizadas: ${freeWaitingMinutes} min cortesía, $${waitingPricePerMinute}/min posterior`
+                        })
+                    });
+                    if (!res.ok) {
+                        const err = await res.json().catch(() => ({}));
+                        throw new Error(err.error || 'Error al guardar reglas de espera');
+                    }
+                    showToast('Espera Actualizada', 'Las nuevas reglas de tiempo de espera han sido guardadas.');
+                    fetchAndRenderAdminConfig();
+                } catch (err) {
+                    alert('Error guardando tiempo de espera: ' + err.message);
+                }
+            }
+        );
+    });
+
+    // 5. Formulario Comisión
+    document.getElementById('formConfigCommission')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const commissionRate = parseFloat(document.getElementById('cfgCommissionRate')?.value);
+
+        if (isNaN(commissionRate) || commissionRate < 0 || commissionRate > 100) {
+            alert('El porcentaje de comisión debe ser un número válido entre 0.00% y 100.00%.');
+            return;
+        }
+
+        openConfigConfirmModal(
+            `¿Confirmas actualizar la comisión oficial de TaxiPro a ${commissionRate.toFixed(2)}%? Se aplicará a todos los nuevos viajes completados.`,
+            async () => {
+                try {
+                    const res = await authFetch('/api/admin/config', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            commission: { commissionRate },
+                            reason: `Comisión oficial de plataforma actualizada a ${commissionRate.toFixed(2)}%`
+                        })
+                    });
+                    if (!res.ok) {
+                        const err = await res.json().catch(() => ({}));
+                        throw new Error(err.error || 'Error al guardar comisión');
+                    }
+                    showToast('Comisión Actualizada', `La comisión oficial ahora es ${commissionRate.toFixed(2)}%.`);
+                    fetchAndRenderAdminConfig();
+                } catch (err) {
+                    alert('Error guardando comisión: ' + err.message);
+                }
+            }
+        );
+    });
+
+    // 6. Formulario Operación
+    document.getElementById('formConfigOperation')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const offerTimeoutSeconds = parseInt(document.getElementById('cfgOfferTimeoutSeconds')?.value, 10);
+        const defaultLeadTimeMinutes = parseInt(document.getElementById('cfgDefaultLeadTimeMinutes')?.value, 10);
+
+        if (isNaN(offerTimeoutSeconds) || isNaN(defaultLeadTimeMinutes)) {
+            alert('Por favor completa los parámetros operativos con valores válidos.');
+            return;
+        }
+
+        openConfigConfirmModal(
+            `¿Confirmas actualizar los parámetros operativos: Timeout de oferta ${offerTimeoutSeconds}s, Lead time reservas ${defaultLeadTimeMinutes} min?`,
+            async () => {
+                try {
+                    const res = await authFetch('/api/admin/config', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            operation: { offerTimeoutSeconds, defaultLeadTimeMinutes },
+                            reason: `Parámetros operativos actualizados: timeout=${offerTimeoutSeconds}s, leadTime=${defaultLeadTimeMinutes}m`
+                        })
+                    });
+                    if (!res.ok) {
+                        const err = await res.json().catch(() => ({}));
+                        throw new Error(err.error || 'Error al guardar operación');
+                    }
+                    showToast('Operación Actualizada', 'Los parámetros operativos han sido actualizados.');
+                    fetchAndRenderAdminConfig();
+                } catch (err) {
+                    alert('Error guardando operación: ' + err.message);
+                }
+            }
+        );
+    });
+
+    // 7. Botón Restaurar Valores Predeterminados
+    document.getElementById('btnResetConfigDefaults')?.addEventListener('click', () => {
+        openConfigConfirmModal(
+            '⚠️ ¿RESTAURAR TODOS LOS PARÁMETROS DEL SISTEMA A SUS VALORES PREDETERMINADOS OFICIALES? Tarifas ($3.00 base, $1.40/km, $0.30/min, $8.00 min), Espera (5 min gratis, $0.30/min), Comisión (35%). Esta acción no altera carreras previas ni snapshots.',
+            async () => {
+                try {
+                    const res = await authFetch('/api/admin/config/reset', { method: 'POST' });
+                    if (!res.ok) {
+                        const err = await res.json().catch(() => ({}));
+                        throw new Error(err.error || 'Error al restaurar valores por defecto');
+                    }
+                    showToast('Valores Restaurados', 'Se han restablecido los valores predeterminados oficiales.');
+                    fetchAndRenderAdminConfig();
+                } catch (err) {
+                    alert('Error restaurando valores: ' + err.message);
+                }
+            }
+        );
+    });
+
+    // 8. Tolls modal & form
+    document.getElementById('btnOpenAddTollModal')?.addEventListener('click', () => openTollModal(null));
+    document.querySelectorAll('.close-toll-modal').forEach(btn => btn.addEventListener('click', closeTollModal));
+
+    document.getElementById('tollForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const id = document.getElementById('tollFormId')?.value;
+        const name = document.getElementById('tollFormName')?.value?.trim();
+        const amount = parseFloat(document.getElementById('tollFormAmount')?.value);
+        const active = document.getElementById('tollFormActive')?.value === 'true';
+
+        if (!name || isNaN(amount) || amount < 0) {
+            alert('Por favor ingresa un nombre y un monto válido mayor o igual a 0.');
+            return;
+        }
+
+        try {
+            const url = id ? `/api/admin/tolls/${id}` : '/api/admin/tolls';
+            const method = id ? 'PUT' : 'POST';
+            const res = await authFetch(url, {
+                method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name, amount, active })
+            });
+
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.error || 'Error al guardar peaje');
+            }
+
+            closeTollModal();
+            fetchAndRenderAdminTolls();
+            showToast('Peaje Guardado', `El peaje "${name}" fue guardado exitosamente.`);
+        } catch (err) {
+            alert('Error guardando peaje: ' + err.message);
+        }
+    });
+
+    // 9. Auditoría botón refrescar
+    document.getElementById('btnRefreshConfigAudit')?.addEventListener('click', fetchAndRenderConfigAuditLogs);
+}
+
+// ============================================
+// MÓDULO DE REPORTES Y ESTADÍSTICAS (FASE 5)
+// ============================================
+
+export const reportsState = {
+    preset: 'today',
+    startDate: null,
+    endDate: null,
+    status: 'all',
+    driverId: 'all',
+    paymentMethod: 'all',
+    search: '',
+    ridesPage: 1,
+    ridesLimit: 15,
+    currentTab: 'dashboard',
+    driversLoaded: false
+};
+
+function getReportsQueryParams(extra = {}) {
+    const params = new URLSearchParams();
+    if (reportsState.preset) params.set('preset', reportsState.preset);
+    if (reportsState.preset === 'custom') {
+        if (reportsState.startDate) params.set('startDate', reportsState.startDate);
+        if (reportsState.endDate) params.set('endDate', reportsState.endDate);
+    }
+    if (reportsState.status && reportsState.status !== 'all') params.set('status', reportsState.status);
+    if (reportsState.driverId && reportsState.driverId !== 'all') params.set('driverId', reportsState.driverId);
+    if (reportsState.paymentMethod && reportsState.paymentMethod !== 'all') params.set('paymentMethod', reportsState.paymentMethod);
+    if (reportsState.search) params.set('search', reportsState.search);
+
+    for (const [k, v] of Object.entries(extra)) {
+        if (v !== undefined && v !== null && v !== '') params.set(k, String(v));
+    }
+    return params;
+}
+
+async function downloadReportFile(endpoint, defaultFilename) {
+    try {
+        showToast('Generando Exportación', 'Preparando archivo descargable...');
+        const params = getReportsQueryParams();
+        const url = `${endpoint}?${params.toString()}`;
+        const res = await authFetch(url);
+
+        if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || 'Error al exportar reporte');
+        }
+
+        const blob = await res.blob();
+        const downloadUrl = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = downloadUrl;
+
+        // Extraer nombre de archivo del header Content-Disposition si existe
+        let filename = defaultFilename;
+        const disposition = res.headers.get('Content-Disposition');
+        if (disposition && disposition.indexOf('filename=') !== -1) {
+            const matches = /filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/.exec(disposition);
+            if (matches != null && matches[1]) {
+                filename = matches[1].replace(/['"]/g, '');
+            }
+        }
+
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(downloadUrl);
+
+        showToast('Descarga Completa', `Archivo ${filename} descargado exitosamente.`);
+    } catch (err) {
+        console.error('Error en descarga de reporte:', err);
+        alert('Error al descargar archivo: ' + err.message);
+    }
+}
+
+export async function fetchAndRenderReportsData() {
+    try {
+        const params = getReportsQueryParams();
+        const res = await authFetch(`/api/reports/summary?${params.toString()}`);
+        if (!res.ok) throw new Error('Error al cargar resumen de reportes');
+        const data = await res.json();
+
+        // 1. Actualizar rango en UI
+        const rangeTextEl = document.getElementById('repCurrentRangeText');
+        if (rangeTextEl && data.range) {
+            rangeTextEl.textContent = data.range.label || reportsState.preset;
+        }
+
+        // 2. Tarjetas KPI Principales
+        const setText = (id, val) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = val;
+        };
+
+        const totalRides = data.totalRides || 0;
+        const completedRides = data.completedRides || 0;
+        const cancelledRides = data.cancelledRides || 0;
+        const grossRevenue = data.grossRevenue || 0.00;
+        const platformFee = data.platformFee || 0.00;
+        const driverEarnings = data.driverEarnings || 0.00;
+        const averageTicket = data.averageTicket || 0.00;
+        const tollsRevenue = data.tollsRevenue || 0.00;
+        const waitingTimeRevenue = data.waitingTimeRevenue || 0.00;
+        const totalWaitingMinutes = data.totalWaitingMinutes || 0;
+        const platformMargin = data.platformMargin || 0.0;
+
+        setText('kpiTotalRides', totalRides.toLocaleString());
+        setText('kpiCompletedRides', `${completedRides.toLocaleString()} completados`);
+        setText('kpiCancelledRides', `${cancelledRides.toLocaleString()} cancelados`);
+        setText('kpiGrossRevenue', `$${grossRevenue.toFixed(2)}`);
+        setText('kpiPlatformFee', `$${platformFee.toFixed(2)}`);
+        setText('kpiPlatformMargin', `${platformMargin.toFixed(1)}% margen`);
+        setText('kpiDriverEarnings', `$${driverEarnings.toFixed(2)}`);
+        setText('kpiAverageTicket', `$${averageTicket.toFixed(2)}`);
+        setText('kpiTollsTotal', `Peajes: $${tollsRevenue.toFixed(2)}`);
+        setText('kpiWaitingTotal', `Espera: $${waitingTimeRevenue.toFixed(2)}`);
+        setText('kpiWaitingMinutes', `${totalWaitingMinutes} min facturados`);
+
+        // Badges de pestañas
+        setText('repTabRidesBadge', totalRides.toLocaleString());
+
+        // 3. Renderizar Dashboard General (Eficiencia y composición)
+        const completionRate = totalRides > 0 ? ((completedRides / totalRides) * 100) : 0;
+        const rateEl = document.getElementById('repCompletionRate');
+        if (rateEl) rateEl.textContent = `${completionRate.toFixed(1)}%`;
+        const barEl = document.getElementById('repCompletionBar');
+        if (barEl) barEl.style.width = `${Math.min(100, Math.max(0, completionRate))}%`;
+
+        setText('dashCountCompleted', completedRides.toLocaleString());
+        setText('dashCountCancelled', cancelledRides.toLocaleString());
+        setText('dashCountOther', (totalRides - completedRides - cancelledRides).toLocaleString());
+
+        // Desglose de componentes económicos en Dashboard
+        const fareComponents = data.fareComponents || {};
+        setText('dashCompBaseFare', `$${(fareComponents.baseFare || 0).toFixed(2)}`);
+        setText('dashCompDistanceTime', `$${(fareComponents.distanceTimeFare || 0).toFixed(2)}`);
+        setText('dashCompWaitFare', `$${waitingTimeRevenue.toFixed(2)}`);
+        setText('dashCompTolls', `$${tollsRevenue.toFixed(2)}`);
+        setText('dashCompGrossTotal', `$${grossRevenue.toFixed(2)}`);
+
+        // Poblar Top Conductores en Dashboard
+        renderDashboardTopDrivers(data.topDrivers || []);
+
+        // Poblar Top Clientes en Dashboard
+        renderDashboardTopClients(data.topClients || []);
+
+        // Poblar selector de conductores si aún no tiene opciones
+        populateDriversSelectFilter();
+
+        // 4. Renderizar contenido específico de la pestaña activa
+        if (reportsState.currentTab === 'rides') {
+            fetchAndRenderReportsRides();
+        } else if (reportsState.currentTab === 'financial') {
+            fetchAndRenderReportsFinancial();
+        } else if (reportsState.currentTab === 'drivers') {
+            fetchAndRenderReportsDrivers();
+        } else if (reportsState.currentTab === 'clients') {
+            fetchAndRenderReportsClients();
+        } else if (reportsState.currentTab === 'payments') {
+            fetchAndRenderReportsPayments();
+        }
+    } catch (err) {
+        console.error('Error fetching reports data:', err);
+        showToast('Error', 'No se pudieron consultar las estadísticas.');
+    }
+}
+
+function renderDashboardTopDrivers(topDrivers) {
+    const listEl = document.getElementById('dashTopDriversList');
+    if (!listEl) return;
+
+    if (!Array.isArray(topDrivers) || topDrivers.length === 0) {
+        listEl.innerHTML = `<div style="text-align:center; padding:16px; color:#64748b; font-size:12px;">Sin viajes en el período seleccionado.</div>`;
+        return;
+    }
+
+    listEl.innerHTML = topDrivers.slice(0, 5).map((d, idx) => `
+        <div style="display:flex; justify-content:space-between; align-items:center; background:#0f172a; padding:8px 12px; border-radius:8px; border:1px solid #1e293b;">
+            <div style="display:flex; align-items:center; gap:8px;">
+                <span style="background:#1e293b; color:#f59e0b; font-weight:800; font-size:10px; width:20px; height:20px; border-radius:50%; display:flex; align-items:center; justify-content:center;">${idx + 1}</span>
+                <div>
+                    <div style="font-weight:700; color:#f8fafc; font-size:12px;">${escapeHtml(d.driverName || 'Conductor')}</div>
+                    <div style="font-size:10px; color:#94a3b8;">${d.completedRides || 0} viajes completados</div>
+                </div>
+            </div>
+            <div style="text-align:right;">
+                <div style="font-weight:700; color:#10b981; font-size:12px;">$${(d.grossRevenue || 0).toFixed(2)}</div>
+                <div style="font-size:10px; color:#a855f7;">$${(d.driverEarnings || 0).toFixed(2)} neto</div>
+            </div>
+        </div>
+    `).join('');
+}
+
+function renderDashboardTopClients(topClients) {
+    const listEl = document.getElementById('dashTopClientsList');
+    if (!listEl) return;
+
+    if (!Array.isArray(topClients) || topClients.length === 0) {
+        listEl.innerHTML = `<div style="text-align:center; padding:16px; color:#64748b; font-size:12px;">Sin clientes registrados en el período.</div>`;
+        return;
+    }
+
+    listEl.innerHTML = topClients.slice(0, 5).map((c, idx) => `
+        <div style="display:flex; justify-content:space-between; align-items:center; background:#0f172a; padding:8px 12px; border-radius:8px; border:1px solid #1e293b;">
+            <div style="display:flex; align-items:center; gap:8px;">
+                <span style="background:#1e293b; color:#a855f7; font-weight:800; font-size:10px; width:20px; height:20px; border-radius:50%; display:flex; align-items:center; justify-content:center;">${idx + 1}</span>
+                <div>
+                    <div style="font-weight:700; color:#f8fafc; font-size:12px;">${escapeHtml(c.clientName || 'Cliente')}</div>
+                    <div style="font-size:10px; color:#94a3b8;">${c.totalRides || 0} viajes solicitados</div>
+                </div>
+            </div>
+            <div style="text-align:right;">
+                <div style="font-weight:700; color:#f8fafc; font-size:12px;">$${(c.totalSpent || 0).toFixed(2)}</div>
+                <div style="font-size:10px; color:#94a3b8;">${escapeHtml(c.phone || '')}</div>
+            </div>
+        </div>
+    `).join('');
+}
+
+async function populateDriversSelectFilter() {
+    if (reportsState.driversLoaded) return;
+    const select = document.getElementById('repFilterDriver');
+    if (!select) return;
+
+    try {
+        const res = await authFetch('/api/admin/drivers');
+        if (res.ok) {
+            const data = await res.json();
+            const list = Array.isArray(data) ? data : (data.drivers || []);
+            list.forEach(d => {
+                const opt = document.createElement('option');
+                opt.value = d.id;
+                opt.textContent = `${d.name || 'Conductor'} (${d.phone || d.id.slice(0,6)})`;
+                select.appendChild(opt);
+            });
+            reportsState.driversLoaded = true;
+        }
+    } catch (e) {
+        console.warn("No se pudo cargar la lista de conductores para el filtro:", e);
+    }
+}
+
+export async function fetchAndRenderReportsRides() {
+    const tbody = document.getElementById('repRidesTableBody');
+    if (!tbody) return;
+
+    try {
+        tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:32px; color:#64748b;">Consultando viajes...</td></tr>`;
+        const params = getReportsQueryParams({
+            page: reportsState.ridesPage,
+            limit: reportsState.ridesLimit,
+            search: reportsState.search
+        });
+
+        const res = await authFetch(`/api/reports/rides?${params.toString()}`);
+        if (!res.ok) throw new Error('Error al obtener lista de viajes');
+        const data = await res.json();
+
+        const rides = data.rides || [];
+        const total = data.total || 0;
+        const page = data.page || 1;
+        const totalPages = data.totalPages || 1;
+
+        // Actualizar badges e info de paginación
+        const badgeEl = document.getElementById('repTabRidesBadge');
+        if (badgeEl) badgeEl.textContent = total.toLocaleString();
+
+        const infoEl = document.getElementById('repRidesPaginationInfo');
+        if (infoEl) {
+            const startIdx = total === 0 ? 0 : ((page - 1) * reportsState.ridesLimit) + 1;
+            const endIdx = Math.min(page * reportsState.ridesLimit, total);
+            infoEl.textContent = `Mostrando ${startIdx} - ${endIdx} de ${total} viajes`;
+        }
+
+        const pageNumEl = document.getElementById('repRidesPageNum');
+        if (pageNumEl) pageNumEl.textContent = `Pág. ${page} de ${totalPages || 1}`;
+
+        const prevBtn = document.getElementById('btnRepRidesPrev');
+        const nextBtn = document.getElementById('btnRepRidesNext');
+        if (prevBtn) prevBtn.disabled = page <= 1;
+        if (nextBtn) nextBtn.disabled = page >= totalPages;
+
+        if (rides.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:32px; color:#64748b;">No se encontraron viajes con los filtros seleccionados.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = rides.map(r => {
+            const dateStr = (r.completedAt || r.createdAt) ? new Date(r.completedAt || r.createdAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '-';
+            const pickupAddr = (typeof r.pickup === 'string' ? r.pickup : r.pickup?.address) || 'N/A';
+            const destAddr = (typeof r.destination === 'string' ? r.destination : r.destination?.address) || 'N/A';
+
+            let fareVal = (typeof r.fare === 'number') ? r.fare : parseFloat(String(r.fare || '').replace(/[^0-9.-]/g, ''));
+            if (isNaN(fareVal)) fareVal = 0.00;
+
+            const feeVal = (typeof r.platformFee === 'number') ? r.platformFee : (parseFloat(r.platformFee) || 0.00);
+            const earnVal = (typeof r.driverEarnings === 'number') ? r.driverEarnings : (parseFloat(r.driverEarnings) || 0.00);
+
+            // Badges de estado
+            let statusBadge = `<span style="background:#1e293b; color:#94a3b8; padding:3px 8px; border-radius:6px; font-weight:700; font-size:10px;">${escapeHtml(r.status || 'N/A')}</span>`;
+            if (r.status === 'completed') {
+                statusBadge = `<span style="background:rgba(16,185,129,0.15); color:#10b981; border:1px solid #10b981; padding:3px 8px; border-radius:6px; font-weight:700; font-size:10px;">COMPLETADO</span>`;
+            } else if (r.status === 'cancelled') {
+                statusBadge = `<span style="background:rgba(239,68,68,0.15); color:#ef4444; border:1px solid #ef4444; padding:3px 8px; border-radius:6px; font-weight:700; font-size:10px;">CANCELADO</span>`;
+            } else if (r.status === 'in_progress') {
+                statusBadge = `<span style="background:rgba(56,189,248,0.15); color:#38bdf8; border:1px solid #38bdf8; padding:3px 8px; border-radius:6px; font-weight:700; font-size:10px;">EN CURSO</span>`;
+            }
+
+            const driverName = r.driverSnapshot?.name || r.driverName || (r.assignedDriverId ? `ID: ${r.assignedDriverId.slice(0,6)}` : 'Sin Conductor');
+            const clientName = r.customerName || r.customer?.name || 'Cliente';
+
+            return `
+                <tr style="border-bottom:1px solid #1e293b; hover:background:#0f172a;">
+                    <td style="padding:10px 14px; font-family:monospace; font-size:11px; color:#38bdf8;">${escapeHtml(String(r.id || '').slice(0, 10))}</td>
+                    <td style="padding:10px 14px; white-space:nowrap; color:#94a3b8; font-size:11px;">${dateStr}</td>
+                    <td style="padding:10px 14px; font-weight:600; color:#f8fafc;">${escapeHtml(clientName)}</td>
+                    <td style="padding:10px 14px; color:#cbd5e1;">${escapeHtml(driverName)}</td>
+                    <td style="padding:10px 14px; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#94a3b8;" title="${escapeHtml(pickupAddr)} &rarr; ${escapeHtml(destAddr)}">
+                        <span>${escapeHtml(pickupAddr.slice(0, 20))}... &rarr; ${escapeHtml(destAddr.slice(0, 20))}...</span>
+                    </td>
+                    <td style="padding:10px 14px; text-align:right; font-weight:700; color:#10b981;">$${fareVal.toFixed(2)}</td>
+                    <td style="padding:10px 14px; text-align:right; font-weight:600; color:#38bdf8;">$${feeVal.toFixed(2)}</td>
+                    <td style="padding:10px 14px; text-align:right; font-weight:600; color:#a855f7;">$${earnVal.toFixed(2)}</td>
+                    <td style="padding:10px 14px; text-align:center; font-size:11px; color:#94a3b8;">${escapeHtml(r.paymentMethod || 'cash')}</td>
+                    <td style="padding:10px 14px; text-align:center;">${statusBadge}</td>
+                </tr>
+            `;
+        }).join('');
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:24px; color:#ef4444;">Error cargando viajes: ${escapeHtml(err.message)}</td></tr>`;
+    }
+}
+
+export async function fetchAndRenderReportsFinancial() {
+    try {
+        const params = getReportsQueryParams();
+        const res = await authFetch(`/api/reports/financial?${params.toString()}`);
+        if (!res.ok) throw new Error('Error al cargar reporte financiero');
+        const data = await res.json();
+
+        const setText = (id, val) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = val;
+        };
+
+        setText('finGrossRevenue', `$${(data.grossRevenue || 0).toFixed(2)}`);
+        setText('finDriverEarnings', `$${(data.driverEarnings || 0).toFixed(2)}`);
+        setText('finPlatformFee', `$${(data.platformFee || 0).toFixed(2)}`);
+        setText('finWaitingTimeRevenue', `$${(data.waitingTimeRevenue || 0).toFixed(2)}`);
+        setText('finTollsRevenue', `$${(data.tollsRevenue || 0).toFixed(2)}`);
+        setText('finEffectiveRate', `${(data.effectiveCommissionRate || 0).toFixed(2)}%`);
+
+        // Desglose cronológico
+        const tbody = document.getElementById('finTimelineTableBody');
+        if (tbody) {
+            const timeline = data.timeline || [];
+            if (timeline.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:20px; color:#64748b;">No hay movimientos en el período seleccionado.</td></tr>`;
+            } else {
+                tbody.innerHTML = timeline.map(t => `
+                    <tr style="border-bottom:1px solid #1e293b;">
+                        <td style="padding:8px 10px; font-weight:600; color:#f8fafc;">${escapeHtml(t.date || '-')}</td>
+                        <td style="padding:8px 10px; text-align:center; color:#94a3b8;">${t.ridesCount || 0}</td>
+                        <td style="padding:8px 10px; text-align:right; font-weight:700; color:#10b981;">$${(t.grossRevenue || 0).toFixed(2)}</td>
+                        <td style="padding:8px 10px; text-align:right; font-weight:600; color:#38bdf8;">$${(t.platformFee || 0).toFixed(2)}</td>
+                        <td style="padding:8px 10px; text-align:right; font-weight:600; color:#a855f7;">$${(t.driverEarnings || 0).toFixed(2)}</td>
+                    </tr>
+                `).join('');
+            }
+        }
+    } catch (err) {
+        console.error('Error fetching financial report:', err);
+    }
+}
+
+export async function fetchAndRenderReportsDrivers() {
+    const tbody = document.getElementById('repDriversTableBody');
+    if (!tbody) return;
+
+    try {
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:32px; color:#64748b;">Cargando conductores...</td></tr>`;
+        const params = getReportsQueryParams({ search: document.getElementById('repDriverSearchInput')?.value?.trim() });
+        const res = await authFetch(`/api/reports/drivers?${params.toString()}`);
+        if (!res.ok) throw new Error('Error al consultar conductores');
+        const data = await res.json();
+        const drivers = data.drivers || [];
+
+        const countEl = document.getElementById('repDriversCountLabel');
+        if (countEl) countEl.textContent = `${drivers.length} conductores con actividad`;
+        const badgeEl = document.getElementById('repTabDriversBadge');
+        if (badgeEl) badgeEl.textContent = drivers.length.toLocaleString();
+
+        if (drivers.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:32px; color:#64748b;">No hay datos de conductores en este período.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = drivers.map(d => `
+            <tr style="border-bottom:1px solid #1e293b;">
+                <td style="padding:12px 14px;">
+                    <div style="font-weight:700; color:#f8fafc;">${escapeHtml(d.driverName || 'Conductor')}</div>
+                    <div style="font-size:10px; color:#64748b;">ID: ${escapeHtml(String(d.driverId || '').slice(0, 10))} ${d.phone ? `| 📞 ${escapeHtml(d.phone)}` : ''}</div>
+                </td>
+                <td style="padding:12px 14px; text-align:center; font-weight:700; color:#f8fafc;">${d.totalRides || 0}</td>
+                <td style="padding:12px 14px; text-align:center; color:#10b981; font-weight:600;">${d.completedRides || 0}</td>
+                <td style="padding:12px 14px; text-align:center; color:#ef4444; font-weight:600;">${d.cancelledRides || 0}</td>
+                <td style="padding:12px 14px; text-align:right; font-weight:700; color:#10b981;">$${(d.grossRevenue || 0).toFixed(2)}</td>
+                <td style="padding:12px 14px; text-align:right; font-weight:600; color:#38bdf8;">$${(d.platformFee || 0).toFixed(2)}</td>
+                <td style="padding:12px 14px; text-align:right; font-weight:700; color:#a855f7;">$${(d.driverEarnings || 0).toFixed(2)}</td>
+                <td style="padding:12px 14px; text-align:right; color:#06b6d4;">$${(d.tollsRevenue || 0).toFixed(2)}</td>
+                <td style="padding:12px 14px; text-align:right; color:#38bdf8;">$${(d.waitingRevenue || 0).toFixed(2)}</td>
+            </tr>
+        `).join('');
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; padding:24px; color:#ef4444;">Error: ${escapeHtml(err.message)}</td></tr>`;
+    }
+}
+
+export async function fetchAndRenderReportsClients() {
+    const tbody = document.getElementById('repClientsTableBody');
+    if (!tbody) return;
+
+    try {
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:32px; color:#64748b;">Cargando clientes...</td></tr>`;
+        const params = getReportsQueryParams({ search: document.getElementById('repClientSearchInput')?.value?.trim() });
+        const res = await authFetch(`/api/reports/clients?${params.toString()}`);
+        if (!res.ok) throw new Error('Error al consultar clientes');
+        const data = await res.json();
+        const clients = data.clients || [];
+
+        const countEl = document.getElementById('repClientsCountLabel');
+        if (countEl) countEl.textContent = `${clients.length} clientes en el período`;
+        const badgeEl = document.getElementById('repTabClientsBadge');
+        if (badgeEl) badgeEl.textContent = clients.length.toLocaleString();
+
+        if (clients.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:32px; color:#64748b;">No hay actividad de clientes en este período.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = clients.map(c => {
+            const lastDate = c.lastRideDate ? new Date(c.lastRideDate).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '-';
+            return `
+                <tr style="border-bottom:1px solid #1e293b;">
+                    <td style="padding:12px 14px; font-weight:700; color:#f8fafc;">${escapeHtml(c.clientName || 'Cliente')}</td>
+                    <td style="padding:12px 14px; color:#94a3b8; font-size:11px;">${escapeHtml(c.phone || '-')}</td>
+                    <td style="padding:12px 14px; text-align:center; font-weight:700; color:#f8fafc;">${c.totalRides || 0}</td>
+                    <td style="padding:12px 14px; text-align:center; color:#10b981; font-weight:600;">${c.completedRides || 0}</td>
+                    <td style="padding:12px 14px; text-align:center; color:#ef4444; font-weight:600;">${c.cancelledRides || 0}</td>
+                    <td style="padding:12px 14px; text-align:right; font-weight:700; color:#10b981;">$${(c.totalSpent || 0).toFixed(2)}</td>
+                    <td style="padding:12px 14px; text-align:right; color:#f59e0b; font-weight:600;">$${(c.averageTicket || 0).toFixed(2)}</td>
+                    <td style="padding:12px 14px; text-align:center; font-size:11px; color:#94a3b8;">${lastDate}</td>
+                </tr>
+            `;
+        }).join('');
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:24px; color:#ef4444;">Error: ${escapeHtml(err.message)}</td></tr>`;
+    }
+}
+
+export async function fetchAndRenderReportsPayments() {
+    const container = document.getElementById('repPaymentCardsContainer');
+    const tbody = document.getElementById('repPaymentsTableBody');
+    if (!tbody) return;
+
+    try {
+        const params = getReportsQueryParams();
+        const res = await authFetch(`/api/reports/payments?${params.toString()}`);
+        if (!res.ok) throw new Error('Error al consultar métricas de pagos');
+        const data = await res.json();
+        const byMethod = data.byMethod || {};
+        const methods = Object.keys(byMethod);
+
+        const methodLabels = {
+            cash: 'Efectivo',
+            card: 'Tarjeta',
+            transfer: 'Transferencia Bancaria',
+            wallet: 'Billetera Digital / Wallet',
+            unknown: 'Sin Especificar'
+        };
+
+        const methodIcons = {
+            cash: 'banknote',
+            card: 'credit-card',
+            transfer: 'arrow-left-right',
+            wallet: 'wallet',
+            unknown: 'help-circle'
+        };
+
+        if (container) {
+            container.innerHTML = methods.map(m => {
+                const item = byMethod[m];
+                const label = methodLabels[m] || m;
+                const icon = methodIcons[m] || 'credit-card';
+
+                return `
+                    <div style="background:#131d31; border:1px solid #1e293b; border-radius:12px; padding:18px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                            <span style="font-size:12px; font-weight:700; color:#94a3b8; text-transform:uppercase;">${escapeHtml(label)}</span>
+                            <i data-lucide="${icon}" style="width:18px; height:18px; color:#38bdf8;"></i>
+                        </div>
+                        <div style="font-size:24px; font-weight:800; color:#10b981; margin-bottom:6px;">$${(item.totalFare || 0).toFixed(2)}</div>
+                        <div style="display:flex; justify-content:space-between; font-size:11px; color:#94a3b8;">
+                            <span>${item.count || 0} viajes (${(item.percentOfTotal || 0).toFixed(1)}%)</span>
+                            <span style="color:#38bdf8;">Comisión: $${(item.platformFee || 0).toFixed(2)}</span>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        if (methods.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:32px; color:#64748b;">No hay pagos registrados en este período.</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = methods.map(m => {
+            const item = byMethod[m];
+            const label = methodLabels[m] || m;
+            return `
+                <tr style="border-bottom:1px solid #1e293b;">
+                    <td style="padding:12px 14px; font-weight:700; color:#f8fafc;">${escapeHtml(label)}</td>
+                    <td style="padding:12px 14px; text-align:center; font-weight:600; color:#f8fafc;">${item.count || 0}</td>
+                    <td style="padding:12px 14px; text-align:center; color:#38bdf8; font-weight:600;">${(item.percentOfTotal || 0).toFixed(1)}%</td>
+                    <td style="padding:12px 14px; text-align:right; font-weight:700; color:#10b981;">$${(item.totalFare || 0).toFixed(2)}</td>
+                    <td style="padding:12px 14px; text-align:right; font-weight:600; color:#38bdf8;">$${(item.platformFee || 0).toFixed(2)}</td>
+                    <td style="padding:12px 14px; text-align:right; font-weight:600; color:#a855f7;">$${(item.driverEarnings || 0).toFixed(2)}</td>
+                </tr>
+            `;
+        }).join('');
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:24px; color:#ef4444;">Error: ${escapeHtml(err.message)}</td></tr>`;
+    }
+}
+
+export function setupReportsModule() {
+    // 1. Selector de Presets de Fecha
+    const presetSelect = document.getElementById('repFilterPreset');
+    const customDatesContainer = document.getElementById('repCustomDatesContainer');
+    const startDateInput = document.getElementById('repStartDate');
+    const endDateInput = document.getElementById('repEndDate');
+
+    presetSelect?.addEventListener('change', (e) => {
+        const val = e.target.value;
+        if (val === 'custom') {
+            if (customDatesContainer) customDatesContainer.style.display = 'flex';
+            if (startDateInput && !startDateInput.value) {
+                const now = new Date();
+                startDateInput.value = now.toISOString().slice(0, 10);
+            }
+            if (endDateInput && !endDateInput.value) {
+                const now = new Date();
+                endDateInput.value = now.toISOString().slice(0, 10);
+            }
+        } else {
+            if (customDatesContainer) customDatesContainer.style.display = 'none';
+        }
+    });
+
+    // 2. Botón Aplicar Filtros
+    document.getElementById('btnApplyReportsFilter')?.addEventListener('click', () => {
+        reportsState.preset = presetSelect?.value || 'today';
+        if (reportsState.preset === 'custom') {
+            reportsState.startDate = startDateInput?.value || null;
+            reportsState.endDate = endDateInput?.value || null;
+            if (!reportsState.startDate || !reportsState.endDate) {
+                alert('Por favor selecciona las fechas inicial y final para el rango personalizado.');
+                return;
+            }
+            if (new Date(reportsState.startDate) > new Date(reportsState.endDate)) {
+                alert('La fecha de inicio no puede ser posterior a la fecha de fin.');
+                return;
+            }
+        } else {
+            reportsState.startDate = null;
+            reportsState.endDate = null;
+        }
+
+        reportsState.status = document.getElementById('repFilterStatus')?.value || 'all';
+        reportsState.driverId = document.getElementById('repFilterDriver')?.value || 'all';
+        reportsState.paymentMethod = document.getElementById('repFilterPaymentMethod')?.value || 'all';
+        reportsState.ridesPage = 1;
+
+        fetchAndRenderReportsData();
+    });
+
+    // 3. Botón Actualizar
+    document.getElementById('btnRefreshReports')?.addEventListener('click', () => {
+        fetchAndRenderReportsData();
+    });
+
+    // 4. Menú Dropdown de Exportaciones
+    const exportDropdown = document.getElementById('reportsExportDropdown');
+    const btnToggleExport = document.getElementById('btnToggleExportMenu');
+
+    btnToggleExport?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (exportDropdown) {
+            const isShown = exportDropdown.style.display === 'block';
+            exportDropdown.style.display = isShown ? 'none' : 'block';
+        }
+    });
+
+    document.addEventListener('click', (e) => {
+        if (exportDropdown && !exportDropdown.contains(e.target) && e.target !== btnToggleExport) {
+            exportDropdown.style.display = 'none';
+        }
+    });
+
+    // Botones individuales de exportación
+    document.getElementById('btnExportCsv')?.addEventListener('click', () => {
+        if (exportDropdown) exportDropdown.style.display = 'none';
+        downloadReportFile('/api/reports/export/csv', 'taxipro_viajes.csv');
+    });
+
+    document.getElementById('btnExportExcel')?.addEventListener('click', () => {
+        if (exportDropdown) exportDropdown.style.display = 'none';
+        downloadReportFile('/api/reports/export/excel', 'taxipro_reporte_integral.xlsx');
+    });
+
+    document.getElementById('btnExportPdf')?.addEventListener('click', () => {
+        if (exportDropdown) exportDropdown.style.display = 'none';
+        downloadReportFile('/api/reports/export/pdf', 'taxipro_informe_ejecutivo.pdf');
+    });
+
+    // 5. Pestañas de Sub-Reportes
+    document.querySelectorAll('.rep-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const tabKey = btn.dataset.reptab;
+            reportsState.currentTab = tabKey;
+
+            document.querySelectorAll('.rep-tab-btn').forEach(b => {
+                b.classList.remove('active');
+                b.style.background = '#1e293b';
+                b.style.color = '#94a3b8';
+            });
+            btn.classList.add('active');
+            btn.style.background = '#2563eb';
+            btn.style.color = '#ffffff';
+
+            document.querySelectorAll('.rep-pane').forEach(p => p.style.display = 'none');
+            const targetPane = document.getElementById(`repPane${tabKey.charAt(0).toUpperCase() + tabKey.slice(1)}`);
+            if (targetPane) targetPane.style.display = 'block';
+
+            if (tabKey === 'rides') fetchAndRenderReportsRides();
+            else if (tabKey === 'financial') fetchAndRenderReportsFinancial();
+            else if (tabKey === 'drivers') fetchAndRenderReportsDrivers();
+            else if (tabKey === 'clients') fetchAndRenderReportsClients();
+            else if (tabKey === 'payments') fetchAndRenderReportsPayments();
+        });
+    });
+
+    // 6. Paginación y Búsqueda en Viajes
+    let rideSearchDebounce = null;
+    document.getElementById('repRidesSearchInput')?.addEventListener('input', (e) => {
+        clearTimeout(rideSearchDebounce);
+        rideSearchDebounce = setTimeout(() => {
+            reportsState.search = e.target.value.trim();
+            reportsState.ridesPage = 1;
+            fetchAndRenderReportsRides();
+        }, 300);
+    });
+
+    document.getElementById('repRidesLimitSelect')?.addEventListener('change', (e) => {
+        reportsState.ridesLimit = parseInt(e.target.value, 10) || 15;
+        reportsState.ridesPage = 1;
+        fetchAndRenderReportsRides();
+    });
+
+    document.getElementById('btnRepRidesPrev')?.addEventListener('click', () => {
+        if (reportsState.ridesPage > 1) {
+            reportsState.ridesPage--;
+            fetchAndRenderReportsRides();
+        }
+    });
+
+    document.getElementById('btnRepRidesNext')?.addEventListener('click', () => {
+        reportsState.ridesPage++;
+        fetchAndRenderReportsRides();
+    });
+
+    // 7. Búsqueda en Conductores
+    let driverSearchDebounce = null;
+    document.getElementById('repDriverSearchInput')?.addEventListener('input', () => {
+        clearTimeout(driverSearchDebounce);
+        driverSearchDebounce = setTimeout(fetchAndRenderReportsDrivers, 300);
+    });
+
+    // 8. Búsqueda en Clientes
+    let clientSearchDebounce = null;
+    document.getElementById('repClientSearchInput')?.addEventListener('input', () => {
+        clearTimeout(clientSearchDebounce);
+        clientSearchDebounce = setTimeout(fetchAndRenderReportsClients, 300);
+    });
+
+    // 9. Actualización en tiempo real por Socket
+    if (socket) {
+        const onRideEvent = () => {
+            const viewReports = document.getElementById('viewReports');
+            if (viewReports && viewReports.style.display === 'block') {
+                fetchAndRenderReportsData();
+            }
+        };
+        socket.on('ride:created', onRideEvent);
+        socket.on('ride:status_changed', onRideEvent);
+        socket.on('ride:completed', onRideEvent);
+        socket.on('ride:cancelled', onRideEvent);
+    }
+}
+
+// ============================================
+// MÓDULO DE GESTIÓN DE USUARIOS Y OPERADORES (FASE 6)
+// ============================================
+let adminUsersList = [];
+let selectedUserForRole = null;
+let selectedUserForStatus = null;
+let targetStatusToSet = 'inactive';
+
+export function applyUserManagementRbacPermissions() {
+    const isAdmin = (currentUserRole === 'admin');
+    const badge = document.getElementById('userManagementRbacBadge');
+    if (badge) {
+        if (isAdmin) {
+            badge.textContent = 'ROL: ADMIN (CONTROL TOTAL)';
+            badge.style.color = '#ef4444';
+            badge.style.borderColor = '#ef4444';
+            badge.style.background = 'rgba(239, 68, 68, 0.15)';
+        } else {
+            badge.textContent = `ROL: ${currentUserRole.toUpperCase()} (ACCESO RESTRINGIDO)`;
+            badge.style.color = '#94a3b8';
+            badge.style.borderColor = '#334155';
+            badge.style.background = 'rgba(148, 163, 184, 0.1)';
+        }
+    }
+    const btnCreate = document.getElementById('btnOpenCreateUserModal');
+    if (btnCreate) {
+        btnCreate.style.display = isAdmin ? 'flex' : 'none';
+    }
+}
+
+export async function fetchAndRenderAdminUsers() {
+    applyUserManagementRbacPermissions();
+    const tableBody = document.getElementById('usersTableBody');
+    const countInfo = document.getElementById('usersCountInfo');
+    if (tableBody) {
+        tableBody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:32px; color:#64748b;">Cargando lista de operadores...</td></tr>`;
+    }
+
+    try {
+        const response = await authFetch('/api/admin/users');
+        if (response.status === 403) {
+            if (tableBody) {
+                tableBody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:36px; color:#ef4444;">
+                    <i data-lucide="shield-alert" style="width:24px; height:24px; vertical-align:middle; margin-bottom:8px;"></i><br>
+                    <strong>Acceso Restringido:</strong> Solo los administradores tienen autorización para consultar y gestionar operadores.
+                </td></tr>`;
+                if (typeof lucide !== 'undefined') lucide.createIcons();
+            }
+            if (countInfo) countInfo.textContent = '0 operadores disponibles (restringido)';
+            return;
+        }
+
+        if (!response.ok) {
+            throw new Error(`Error HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+        adminUsersList = data.users || [];
+        renderAdminUsersTable();
+    } catch (err) {
+        console.error("Error cargando usuarios:", err);
+        if (tableBody) {
+            tableBody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:32px; color:#ef4444;">Error al cargar la lista de operadores: ${err.message}</td></tr>`;
+        }
+    }
+}
+
+function renderAdminUsersTable() {
+    const tableBody = document.getElementById('usersTableBody');
+    const countInfo = document.getElementById('usersCountInfo');
+    if (!tableBody) return;
+
+    const query = (document.getElementById('userSearchInput')?.value || '').toLowerCase().trim();
+    const roleFilter = document.getElementById('userFilterRole')?.value || 'all';
+    const statusFilter = document.getElementById('userFilterStatus')?.value || 'all';
+
+    let filtered = adminUsersList.filter(u => {
+        if (roleFilter !== 'all' && (u.role || '').toLowerCase() !== roleFilter.toLowerCase()) return false;
+        if (statusFilter !== 'all' && (u.status || 'active').toLowerCase() !== statusFilter.toLowerCase()) return false;
+        if (query) {
+            const nameMatch = (u.name || '').toLowerCase().includes(query);
+            const emailMatch = (u.email || '').toLowerCase().includes(query);
+            const phoneMatch = (u.phone || '').toLowerCase().includes(query);
+            if (!nameMatch && !emailMatch && !phoneMatch) return false;
+        }
+        return true;
+    });
+
+    if (countInfo) {
+        countInfo.textContent = `Mostrando ${filtered.length} de ${adminUsersList.length} operadores registrados`;
+    }
+
+    if (filtered.length === 0) {
+        tableBody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:32px; color:#64748b;">No se encontraron operadores con los filtros seleccionados.</td></tr>`;
+        return;
+    }
+
+    const isAdmin = (currentUserRole === 'admin');
+
+    tableBody.innerHTML = filtered.map(u => {
+        const uRole = (u.role || 'dispatcher').toLowerCase();
+        let roleBadge = '';
+        if (uRole === 'admin') {
+            roleBadge = `<span style="background:rgba(239, 68, 68, 0.15); color:#ef4444; border:1px solid #ef4444; padding:3px 8px; border-radius:6px; font-weight:700; font-size:11px;">ADMIN</span>`;
+        } else if (uRole === 'supervisor') {
+            roleBadge = `<span style="background:rgba(245, 158, 11, 0.15); color:#f59e0b; border:1px solid #f59e0b; padding:3px 8px; border-radius:6px; font-weight:700; font-size:11px;">SUPERVISOR</span>`;
+        } else {
+            roleBadge = `<span style="background:rgba(37, 99, 235, 0.15); color:#38bdf8; border:1px solid #38bdf8; padding:3px 8px; border-radius:6px; font-weight:700; font-size:11px;">DISPATCHER</span>`;
+        }
+
+        const isActive = (u.status !== 'inactive' && !u.disabled);
+        const statusBadge = isActive
+            ? `<span style="background:rgba(16, 185, 129, 0.15); color:#10b981; border:1px solid #10b981; padding:3px 8px; border-radius:6px; font-weight:700; font-size:11px;">ACTIVO</span>`
+            : `<span style="background:rgba(148, 163, 184, 0.15); color:#94a3b8; border:1px solid #64748b; padding:3px 8px; border-radius:6px; font-weight:700; font-size:11px;">INACTIVO</span>`;
+
+        const createdDate = u.createdAt ? new Date(u.createdAt).toLocaleDateString() : '--';
+        const lastAccess = u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'Nunca';
+
+        const actionButtons = isAdmin ? `
+            <div style="display:flex; justify-content:center; gap:6px;">
+                <button type="button" class="btn-user-action" data-action="edit" data-uid="${u.uid}" title="Editar Operador" style="background:#1e293b; border:1px solid #334155; color:#f8fafc; padding:4px 8px; border-radius:6px; font-size:11px; cursor:pointer;">
+                    <i data-lucide="edit-2" style="width:13px; height:13px; vertical-align:middle;"></i>
+                </button>
+                <button type="button" class="btn-user-action" data-action="role" data-uid="${u.uid}" title="Cambiar Rol" style="background:#1e293b; border:1px solid #334155; color:#38bdf8; padding:4px 8px; border-radius:6px; font-size:11px; cursor:pointer;">
+                    <i data-lucide="shield" style="width:13px; height:13px; vertical-align:middle;"></i>
+                </button>
+                <button type="button" class="btn-user-action" data-action="status" data-uid="${u.uid}" data-current="${isActive ? 'active' : 'inactive'}" title="${isActive ? 'Desactivar' : 'Activar'}" style="background:#1e293b; border:1px solid #334155; color:${isActive ? '#ef4444' : '#10b981'}; padding:4px 8px; border-radius:6px; font-size:11px; cursor:pointer;">
+                    <i data-lucide="${isActive ? 'user-x' : 'user-check'}" style="width:13px; height:13px; vertical-align:middle;"></i>
+                </button>
+            </div>
+        ` : `<span style="color:#64748b; font-size:11px;">Solo lectura</span>`;
+
+        return `
+            <tr style="border-bottom:1px solid #1e293b;">
+                <td style="padding:12px 16px; font-weight:600; color:#f8fafc;">${u.name || 'Sin nombre'}</td>
+                <td style="padding:12px 16px; color:#cbd5e1;">${u.email || '--'}</td>
+                <td style="padding:12px 16px; color:#94a3b8;">${u.phone || '<span style="color:#64748b;">--</span>'}</td>
+                <td style="padding:12px 16px; text-align:center;">${roleBadge}</td>
+                <td style="padding:12px 16px; text-align:center;">${statusBadge}</td>
+                <td style="padding:12px 16px; color:#94a3b8; font-size:12px;">${createdDate}</td>
+                <td style="padding:12px 16px; color:#94a3b8; font-size:12px;">${lastAccess}</td>
+                <td style="padding:12px 16px; text-align:center;">${actionButtons}</td>
+            </tr>
+        `;
+    }).join('');
+
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+
+    // Enlazar botones de acción
+    tableBody.querySelectorAll('.btn-user-action').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const action = btn.dataset.action;
+            const uid = btn.dataset.uid;
+            const targetUser = adminUsersList.find(u => u.uid === uid);
+            if (!targetUser) return;
+
+            if (action === 'edit') {
+                openEditUserModal(targetUser);
+            } else if (action === 'role') {
+                openChangeRoleModal(targetUser);
+            } else if (action === 'status') {
+                const currentStatus = btn.dataset.current;
+                openConfirmStatusModal(targetUser, currentStatus === 'active' ? 'inactive' : 'active');
+            }
+        });
+    });
+}
+
+function openEditUserModal(user) {
+    const modal = document.getElementById('modalUserForm');
+    const title = document.getElementById('modalUserFormTitle');
+    const uidInput = document.getElementById('userFormUid');
+    const nameInput = document.getElementById('userFormName');
+    const emailInput = document.getElementById('userFormEmail');
+    const phoneInput = document.getElementById('userFormPhone');
+    const roleInput = document.getElementById('userFormRole');
+    const statusInput = document.getElementById('userFormStatus');
+    const pwdContainer = document.getElementById('userFormPasswordContainer');
+
+    if (!modal) return;
+    title.innerHTML = `<i data-lucide="edit-2" style="color:#38bdf8; width:18px; height:18px;"></i> <span>Editar Operador</span>`;
+    uidInput.value = user.uid;
+    nameInput.value = user.name || '';
+    emailInput.value = user.email || '';
+    emailInput.disabled = true;
+    phoneInput.value = user.phone || '';
+    roleInput.value = (user.role || 'dispatcher').toLowerCase();
+    statusInput.value = (user.status || 'active').toLowerCase();
+    if (pwdContainer) pwdContainer.style.display = 'none';
+
+    modal.style.display = 'flex';
+    modal.classList.remove('hidden');
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function openChangeRoleModal(user) {
+    selectedUserForRole = user;
+    const modal = document.getElementById('modalChangeRole');
+    const label = document.getElementById('changeRoleUserLabel');
+    const select = document.getElementById('selectNewRole');
+    if (!modal) return;
+
+    if (label) label.textContent = `${user.name} (${user.email}) - Rol Actual: ${(user.role || 'dispatcher').toUpperCase()}`;
+    if (select) select.value = (user.role || 'dispatcher').toLowerCase();
+
+    modal.style.display = 'flex';
+    modal.classList.remove('hidden');
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function openConfirmStatusModal(user, targetStatus) {
+    selectedUserForStatus = user;
+    targetStatusToSet = targetStatus;
+    const modal = document.getElementById('modalConfirmUserStatus');
+    const title = document.getElementById('confirmStatusTitle');
+    const label = document.getElementById('confirmStatusUserLabel');
+    const msg = document.getElementById('confirmStatusMessage');
+    const iconBox = document.getElementById('confirmStatusIconBox');
+    const acceptBtn = document.getElementById('btnAcceptUserStatus');
+
+    if (!modal) return;
+    const isDeactivating = (targetStatus === 'inactive');
+
+    if (title) title.textContent = isDeactivating ? 'Confirmar Desactivación' : 'Confirmar Activación';
+    if (label) label.textContent = `${user.name} (${user.email})`;
+    if (msg) {
+        msg.innerHTML = isDeactivating
+            ? `¿Estás seguro de <strong>desactivar</strong> a este operador?<br><br>Consecuencia: Su sesión quedará bloqueada en el backend y no podrá acceder a ninguna función del sistema hasta ser reactivado.`
+            : `¿Confirmas <strong>reactivar</strong> la cuenta de este operador?<br><br>Consecuencia: Podrá volver a autenticarse y utilizar las funciones según su rol asignado.`;
+    }
+    if (iconBox) {
+        iconBox.style.color = isDeactivating ? '#ef4444' : '#10b981';
+        iconBox.style.background = isDeactivating ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)';
+    }
+    if (acceptBtn) {
+        acceptBtn.textContent = isDeactivating ? 'Desactivar Operador' : 'Activar Operador';
+        acceptBtn.style.background = isDeactivating ? '#ef4444' : '#10b981';
+    }
+
+    modal.style.display = 'flex';
+    modal.classList.remove('hidden');
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+export function setupUsersModule() {
+    // 1. Búsqueda y Filtros
+    let userSearchDebounce = null;
+    document.getElementById('userSearchInput')?.addEventListener('input', () => {
+        clearTimeout(userSearchDebounce);
+        userSearchDebounce = setTimeout(renderAdminUsersTable, 250);
+    });
+    document.getElementById('userFilterRole')?.addEventListener('change', renderAdminUsersTable);
+    document.getElementById('userFilterStatus')?.addEventListener('change', renderAdminUsersTable);
+    document.getElementById('btnRefreshUsers')?.addEventListener('click', fetchAndRenderAdminUsers);
+
+    // 2. Botón Crear Operador
+    document.getElementById('btnOpenCreateUserModal')?.addEventListener('click', () => {
+        const modal = document.getElementById('modalUserForm');
+        const title = document.getElementById('modalUserFormTitle');
+        const uidInput = document.getElementById('userFormUid');
+        const nameInput = document.getElementById('userFormName');
+        const emailInput = document.getElementById('userFormEmail');
+        const phoneInput = document.getElementById('userFormPhone');
+        const roleInput = document.getElementById('userFormRole');
+        const statusInput = document.getElementById('userFormStatus');
+        const pwdInput = document.getElementById('userFormPassword');
+        const pwdContainer = document.getElementById('userFormPasswordContainer');
+
+        if (!modal) return;
+        title.innerHTML = `<i data-lucide="user-plus" style="color:#38bdf8; width:18px; height:18px;"></i> <span>Nuevo Operador</span>`;
+        uidInput.value = '';
+        nameInput.value = '';
+        emailInput.value = '';
+        emailInput.disabled = false;
+        phoneInput.value = '';
+        roleInput.value = 'dispatcher';
+        statusInput.value = 'active';
+        if (pwdInput) pwdInput.value = '';
+        if (pwdContainer) pwdContainer.style.display = 'block';
+
+        modal.style.display = 'flex';
+        modal.classList.remove('hidden');
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+    });
+
+    // 3. Cerrar Modal Formulario
+    const closeUserModal = () => {
+        const modal = document.getElementById('modalUserForm');
+        if (modal) {
+            modal.style.display = 'none';
+            modal.classList.add('hidden');
+        }
+    };
+    document.getElementById('btnCloseUserFormModal')?.addEventListener('click', closeUserModal);
+    document.getElementById('btnCancelUserForm')?.addEventListener('click', closeUserModal);
+
+    // 4. Guardar Formulario (Crear / Editar)
+    document.getElementById('userForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const uid = document.getElementById('userFormUid')?.value;
+        const name = document.getElementById('userFormName')?.value.trim();
+        const email = document.getElementById('userFormEmail')?.value.trim();
+        const phone = document.getElementById('userFormPhone')?.value.trim();
+        const role = document.getElementById('userFormRole')?.value;
+        const status = document.getElementById('userFormStatus')?.value;
+        const password = document.getElementById('userFormPassword')?.value;
+
+        try {
+            if (!uid) {
+                // Crear
+                const res = await authFetch('/api/admin/users', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name, email, phone, role, status, password })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Error al crear operador');
+                showToast('Operador Creado', `Se ha registrado a ${name} con rol ${role.toUpperCase()}`);
+            } else {
+                // Editar
+                const res = await authFetch(`/api/admin/users/${uid}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name, phone, role })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Error al actualizar operador');
+                showToast('Operador Actualizado', `Datos de ${name} actualizados exitosamente.`);
+            }
+            closeUserModal();
+            fetchAndRenderAdminUsers();
+        } catch (err) {
+            alert(err.message || 'Error en la operación');
+        }
+    });
+
+    // 5. Cerrar Modal Cambio de Rol
+    const closeChangeRoleModal = () => {
+        const modal = document.getElementById('modalChangeRole');
+        if (modal) {
+            modal.style.display = 'none';
+            modal.classList.add('hidden');
+        }
+        selectedUserForRole = null;
+    };
+    document.getElementById('btnCancelChangeRole')?.addEventListener('click', closeChangeRoleModal);
+
+    // 6. Confirmar Cambio de Rol
+    document.getElementById('btnConfirmChangeRole')?.addEventListener('click', async () => {
+        if (!selectedUserForRole) return;
+        const newRole = document.getElementById('selectNewRole')?.value;
+        try {
+            const res = await authFetch('/api/admin/set-role', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ uid: selectedUserForRole.uid, role: newRole })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Error al cambiar rol');
+            showToast('Rol Asignado', `El rol de ${selectedUserForRole.name} ahora es ${newRole.toUpperCase()}`);
+            closeChangeRoleModal();
+            fetchAndRenderAdminUsers();
+        } catch (err) {
+            alert(err.message || 'Error al cambiar rol');
+        }
+    });
+
+    // 7. Cerrar Modal Confirmación Estado
+    const closeStatusModal = () => {
+        const modal = document.getElementById('modalConfirmUserStatus');
+        if (modal) {
+            modal.style.display = 'none';
+            modal.classList.add('hidden');
+        }
+        selectedUserForStatus = null;
+    };
+    document.getElementById('btnCancelUserStatus')?.addEventListener('click', closeStatusModal);
+
+    // 8. Confirmar Cambio de Estado (Activar / Desactivar)
+    document.getElementById('btnAcceptUserStatus')?.addEventListener('click', async () => {
+        if (!selectedUserForStatus) return;
+        try {
+            const res = await authFetch(`/api/admin/users/${selectedUserForStatus.uid}/status`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status: targetStatusToSet })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Error al cambiar estado');
+            showToast('Estado Actualizado', `Operador ${selectedUserForStatus.name} ahora está ${targetStatusToSet.toUpperCase()}`);
+            closeStatusModal();
+            fetchAndRenderAdminUsers();
+        } catch (err) {
+            alert(err.message || 'Error al actualizar estado');
         }
     });
 }

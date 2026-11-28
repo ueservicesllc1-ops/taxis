@@ -23,8 +23,8 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: TaxiProDriver
-    info:
-      path: TaxiProDriver/Info.plist
+        excludes:
+          - Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.taxipronj.driver
@@ -32,6 +32,7 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: TaxiProDriver/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Manual

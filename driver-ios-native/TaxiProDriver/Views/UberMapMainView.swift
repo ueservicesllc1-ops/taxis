@@ -3,17 +3,12 @@ import MapKit
 
 struct UberMapMainView: View {
     @EnvironmentObject var vm: DriverAppViewModel
-    @ObservedObject var locationManager: LocationManager
 
     @State private var showDrawer = false
     @State private var showEarningsPopover = false
     @State private var showSafetyModal = false
     @State private var isSheetExpanded = false
     @State private var recenterTrigger = UUID()
-
-    init() {
-        self._locationManager = ObservedObject(wrappedValue: LocationManager())
-    }
 
     var body: some View {
         ZStack {

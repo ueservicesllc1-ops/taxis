@@ -7,7 +7,7 @@ import GoogleSignIn
 
 final class AuthService {
     static let shared = AuthService()
-    private let db = Firestore.firestore()
+    private var db: Firestore { Firestore.firestore() }
     private var driverListener: ListenerRegistration?
 
     private init() {}

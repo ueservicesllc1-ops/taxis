@@ -3,6 +3,7 @@ import SwiftUI
 import Combine
 import CoreLocation
 import AudioToolbox
+import FirebaseCore
 import FirebaseAuth
 
 enum AppRoute {
@@ -50,6 +51,9 @@ final class DriverAppViewModel: ObservableObject {
     private var locationPingTimer: Timer?
 
     init() {
+        if FirebaseApp.app() == nil {
+            FirebaseApp.configure()
+        }
         setupSocketCallbacks()
         setupLocationCallbacks()
         observeFirebaseAuth()

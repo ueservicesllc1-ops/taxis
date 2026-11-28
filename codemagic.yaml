@@ -6,6 +6,9 @@ workflows:
     integrations:
       app_store_connect: Apple App Store
     environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.taxipronj.driver
       vars:
         BUNDLE_ID: "com.taxipronj.driver"
         XCODE_PROJECT: "driver-ios-native/TaxiProDriver.xcodeproj"
@@ -23,19 +26,14 @@ workflows:
             echo "ERROR: Falta driver-ios-native/TaxiProDriver/GoogleService-Info.plist"
             exit 1
           fi
-      - name: Crear/descargar certificados y perfil de firma automáticamente
-        script: |
-          keychain initialize
-          app-store-connect fetch-signing-files "$BUNDLE_ID" \
-            --type IOS_APP_STORE \
-            --create
-          keychain add-certificates
-          xcode-project use-profiles --project "$XCODE_PROJECT"
       - name: Incrementar número de build automáticamente
         script: |
           cd driver-ios-native
           LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" || echo 0)
           agvtool new-version -all $(($LATEST_BUILD_NUMBER + 1))
+      - name: Aplicar perfil de firma al proyecto Xcode
+        script: |
+          xcode-project use-profiles --project "$XCODE_PROJECT"
       - name: Compilar y archivar IPA nativo
         script: |
           xcode-project build-ipa \

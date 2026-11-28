@@ -10,52 +10,99 @@ struct ActiveTripOverlayView: View {
     @State private var showCancelAlert = false
     @State private var cancelReason = "Pasajero no se presentó"
 
+    @State private var showGeofencePickupAlert = false
+    @State private var geofencePickupDistanceText = ""
+    @State private var showEarlyCompleteConfirm = false
+    @State private var geofenceDropoffDistanceText = ""
+
+    private let pickupGeofenceMeters: Double = 200
+    private let dropoffGeofenceMeters: Double = 250
+
     var body: some View {
         let targetAddr = ride.isInProgress ? ride.destination.address : ride.pickup.address
         let stepLabel = ride.isInProgress ? "EN VIAJE HACIA DESTINO" : (ride.isArrivedAtPickup ? "ESPERANDO AL PASAJERO" : "DIRÍGETE A RECOGER")
+        let pickupDist = vm.distanceToPickupMeters()
+        let dropoffDist = vm.distanceToDropoffMeters()
 
         VStack {
-            // Top Navigation Banner
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(Color(hex: "276EF1"))
-                        .frame(width: 40, height: 40)
-                    Image(systemName: "location.north.fill")
-                        .foregroundColor(.white)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(stepLabel)
-                        .font(.system(size: 10, weight: .black))
-                        .foregroundColor(Color(hex: "60A5FA"))
-                    Text(targetAddr)
-                        .font(.subheadline.weight(.bold))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                }
-
-                Spacer()
-
-                Button {
-                    openExternalNavigation(address: targetAddr)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "map.fill")
-                        Text("Navegar")
+            // Top Uber-Style In-App Turn-by-Turn Navigation Banner
+            VStack(spacing: 8) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(vm.isNavigatingInApp ? Color(hex: "16A34A") : Color(hex: "276EF1"))
+                            .frame(width: 44, height: 44)
+                        Image(systemName: vm.isNavigatingInApp ? "arrow.turn.up.right" : "location.north.fill")
+                            .font(.title3.weight(.bold))
+                            .foregroundColor(.white)
                     }
-                    .font(.caption.weight(.bold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color(hex: "276EF1"))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(stepLabel)
+                                .font(.system(size: 10, weight: .black))
+                                .foregroundColor(vm.isNavigatingInApp ? Color(hex: "4ADE80") : Color(hex: "60A5FA"))
+                            if !vm.navEtaText.isEmpty {
+                                Text("• \(vm.navEtaText)")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundColor(.white.opacity(0.85))
+                            }
+                        }
+
+                        if vm.isNavigatingInApp && !vm.navNextInstruction.isEmpty {
+                            Text(vm.navNextInstruction)
+                                .font(.subheadline.weight(.heavy))
+                                .foregroundColor(.white)
+                                .lineLimit(2)
+                        } else {
+                            Text(targetAddr)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer()
+
+                    // Botón de Navegación Integrada (3D dentro de la app)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            vm.isNavigatingInApp.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: vm.isNavigatingInApp ? "map" : "location.north.line.fill")
+                            Text(vm.isNavigatingInApp ? "Vista" : "Navegar")
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(vm.isNavigatingInApp ? Color.white.opacity(0.18) : Color(hex: "276EF1"))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+
+                // Barra inferior del banner con dirección y botón discreto de mapa externo opcional
+                HStack {
+                    Text(vm.isNavigatingInApp && !vm.navStepDistanceText.isEmpty ? "En \(vm.navStepDistanceText) • \(targetAddr)" : targetAddr)
+                        .font(.caption2)
+                        .foregroundColor(.white.opacity(0.75))
+                        .lineLimit(1)
+                    Spacer()
+                    Button {
+                        openExternalNavigation(address: targetAddr)
+                    } label: {
+                        Label("Mapa externo", systemImage: "arrow.up.right.square")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(Color(hex: "93C5FD"))
+                    }
                 }
             }
             .padding(12)
-            .background(Color(hex: "111827"))
+            .background(Color(hex: "0B1220"))
             .clipShape(RoundedRectangle(cornerRadius: 16))
-            .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+            .shadow(color: .black.opacity(0.38), radius: 14, y: 6)
             .padding(.horizontal, 12)
             .padding(.top, 8)
 
@@ -137,18 +184,29 @@ struct ActiveTripOverlayView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
 
-                // Primary Stage CTA
+                // Primary Stage CTA with GPS Geofence Check
                 if !ride.isArrivedAtPickup && !ride.isInProgress {
+                    let tooFar = (pickupDist ?? 0) > pickupGeofenceMeters
                     Button {
-                        vm.markArrivedAtPickup()
+                        if let d = pickupDist, d > pickupGeofenceMeters {
+                            geofencePickupDistanceText = vm.formatDistance(d)
+                            showGeofencePickupAlert = true
+                        } else {
+                            vm.markArrivedAtPickup()
+                        }
                     } label: {
-                        Label("Llegué al punto de recogida", systemImage: "mappin.and.ellipse")
-                            .font(.headline.weight(.heavy))
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 15)
-                            .background(Color(hex: "276EF1"))
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        HStack {
+                            Image(systemName: tooFar ? "location.slash.fill" : "mappin.and.ellipse")
+                            Text(tooFar && pickupDist != nil
+                                 ? "A \(vm.formatDistance(pickupDist!)) del punto de recogida"
+                                 : "Llegué al punto de recogida")
+                        }
+                        .font(.headline.weight(.heavy))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(tooFar ? Color(hex: "64748B") : Color(hex: "276EF1"))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                 } else if ride.isArrivedAtPickup && !ride.isInProgress {
                     Button {
@@ -165,15 +223,25 @@ struct ActiveTripOverlayView: View {
                 } else {
                     Button {
                         fareText = String(format: "%.2f", ride.displayFare)
-                        showCompleteSheet = true
+                        if let d = dropoffDist, d > dropoffGeofenceMeters {
+                            geofenceDropoffDistanceText = vm.formatDistance(d)
+                            showEarlyCompleteConfirm = true
+                        } else {
+                            showCompleteSheet = true
+                        }
                     } label: {
-                        Label("Finalizar Viaje", systemImage: "flag.checkered")
-                            .font(.headline.weight(.heavy))
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 15)
-                            .background(Color(hex: "DC2626"))
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        HStack {
+                            Image(systemName: "flag.checkered")
+                            Text(dropoffDist != nil && dropoffDist! > dropoffGeofenceMeters
+                                 ? "Finalizar Viaje (a \(vm.formatDistance(dropoffDist!)) del destino)"
+                                 : "Finalizar Viaje")
+                        }
+                        .font(.headline.weight(.heavy))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(Color(hex: "DC2626"))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                 }
             }
@@ -184,6 +252,19 @@ struct ActiveTripOverlayView: View {
             .shadow(color: .black.opacity(0.22), radius: 20, y: -6)
         }
         .ignoresSafeArea(edges: .bottom)
+        .alert("Aún estás lejos de la recogida", isPresented: $showGeofencePickupAlert) {
+            Button("Entendido", role: .cancel) {}
+        } message: {
+            Text("Tu GPS indica que estás a \(geofencePickupDistanceText) del punto de recogida. Debes acercarte a menos de 200 m para marcar llegada.")
+        }
+        .alert("¿Finalizar viaje antes del destino?", isPresented: $showEarlyCompleteConfirm) {
+            Button("Sí, finalizar aquí", role: .destructive) {
+                showCompleteSheet = true
+            }
+            Button("Seguir en viaje", role: .cancel) {}
+        } message: {
+            Text("Tu GPS indica que aún estás a \(geofenceDropoffDistanceText) del destino registrado. Confirma solo si el pasajero solicitó bajarse antes.")
+        }
         .sheet(isPresented: $showCompleteSheet) {
             NavigationStack {
                 VStack(spacing: 20) {

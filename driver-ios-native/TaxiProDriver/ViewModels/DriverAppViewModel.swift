@@ -3,6 +3,7 @@ import SwiftUI
 import Combine
 import CoreLocation
 import AudioToolbox
+import AVFoundation
 import FirebaseCore
 import FirebaseAuth
 
@@ -36,6 +37,17 @@ final class DriverAppViewModel: ObservableObject {
 
     @Published var currentRide: Ride?
     @Published var waitingSeconds: Int = 0
+
+    // MARK: - In-App Turn-by-Turn Navigation & Geofence
+    @Published var isNavigatingInApp: Bool = false
+    @Published var navNextInstruction: String = ""
+    @Published var navStepDistanceText: String = ""
+    @Published var navEtaText: String = ""
+    @Published var resolvedPickupCoord: CLLocationCoordinate2D?
+    @Published var resolvedDropoffCoord: CLLocationCoordinate2D?
+
+    private let speechSynthesizer = AVSpeechSynthesizer()
+    private var lastSpokenInstruction: String = ""
 
     // MARK: - Earnings & History
     @Published var earnings: EarningsSummary = EarningsSummary()
@@ -406,9 +418,12 @@ final class DriverAppViewModel: ObservableObject {
             self.dismissOffer()
             self.queuedOffers.removeAll { $0.id == ride.id }
             self.currentRide = ride
+            self.isNavigatingInApp = true
+            self.lastSpokenInstruction = ""
+            self.resolveRideCoordinates(for: ride)
             self.updateScreenKeepAwake()
             self.playSuccessFeedback()
-            self.showToast("Viaje confirmado. Dirígete al punto de recogida.")
+            self.showToast("Viaje confirmado. Navegación iniciada hacia recogida.")
         }
 
         socketService.onRideExpired = { [weak self] rideId in
@@ -425,15 +440,15 @@ final class DriverAppViewModel: ObservableObject {
 
         socketService.onRideCancelled = { [weak self] rideId in
             guard let self else { return }
-            if self.currentRide?.id == rideId {
-                self.stopWaitingTimer()
-                self.currentRide = nil
-                self.showToast("El viaje fue cancelado.")
+            self.handleRideCleared(rideId: rideId, message: "El viaje fue cancelado por la central.")
+        }
+
+        socketService.onRideUpdate = { [weak self] rideId, status in
+            guard let self else { return }
+            if status == "cancelled" || status == "expired" || status == "completed" {
+                let msg = status == "cancelled" ? "El viaje fue cancelado." : nil
+                self.handleRideCleared(rideId: rideId, message: msg)
             }
-            if self.activeOffer?.id == rideId {
-                self.dismissOffer()
-            }
-            self.queuedOffers.removeAll { $0.id == rideId }
         }
 
         socketService.onRideError = { [weak self] msg in
@@ -575,6 +590,12 @@ final class DriverAppViewModel: ObservableObject {
         earnings.totalEarnings += finalFare
         stopWaitingTimer()
         currentRide = nil
+        isNavigatingInApp = false
+        navNextInstruction = ""
+        navStepDistanceText = ""
+        navEtaText = ""
+        resolvedPickupCoord = nil
+        resolvedDropoffCoord = nil
         updateScreenKeepAwake()
         playSuccessFeedback()
         showToast(String(format: "¡Viaje completado! +$%.2f", finalFare))
@@ -586,8 +607,101 @@ final class DriverAppViewModel: ObservableObject {
         socketService.emitCancelRide(rideId: ride.id, reason: reason)
         stopWaitingTimer()
         currentRide = nil
+        isNavigatingInApp = false
+        navNextInstruction = ""
+        navStepDistanceText = ""
+        navEtaText = ""
+        resolvedPickupCoord = nil
+        resolvedDropoffCoord = nil
         updateScreenKeepAwake()
         showToast("Viaje cancelado")
+    }
+
+    private func handleRideCleared(rideId: String, message: String?) {
+        var didClear = false
+        if rideId.isEmpty || currentRide?.id == rideId {
+            if currentRide != nil { didClear = true }
+            stopWaitingTimer()
+            currentRide = nil
+            isNavigatingInApp = false
+            navNextInstruction = ""
+            navStepDistanceText = ""
+            navEtaText = ""
+            resolvedPickupCoord = nil
+            resolvedDropoffCoord = nil
+            updateScreenKeepAwake()
+        }
+        if rideId.isEmpty || activeOffer?.id == rideId {
+            if activeOffer != nil { didClear = true }
+            dismissOffer()
+        }
+        if rideId.isEmpty {
+            queuedOffers.removeAll()
+        } else {
+            queuedOffers.removeAll { $0.id == rideId }
+        }
+        if didClear, let message {
+            showToast(message)
+        }
+    }
+
+    // MARK: - Geofence & In-App Turn-by-Turn Helpers
+    func resolveRideCoordinates(for ride: Ride) {
+        resolvedPickupCoord = ride.pickup.coordinate
+        resolvedDropoffCoord = ride.destination.coordinate
+
+        if resolvedPickupCoord == nil, !ride.pickup.address.isEmpty {
+            CLGeocoder().geocodeAddressString(ride.pickup.address) { [weak self] placemarks, _ in
+                if let loc = placemarks?.first?.location?.coordinate {
+                    Task { @MainActor in self?.resolvedPickupCoord = loc }
+                }
+            }
+        }
+        if resolvedDropoffCoord == nil, !ride.destination.address.isEmpty {
+            CLGeocoder().geocodeAddressString(ride.destination.address) { [weak self] placemarks, _ in
+                if let loc = placemarks?.first?.location?.coordinate {
+                    Task { @MainActor in self?.resolvedDropoffCoord = loc }
+                }
+            }
+        }
+    }
+
+    func distanceToPickupMeters() -> Double? {
+        guard let driver = locationManager.currentCoordinate,
+              let target = resolvedPickupCoord ?? currentRide?.pickup.coordinate else { return nil }
+        return CLLocation(latitude: driver.latitude, longitude: driver.longitude)
+            .distance(from: CLLocation(latitude: target.latitude, longitude: target.longitude))
+    }
+
+    func distanceToDropoffMeters() -> Double? {
+        guard let driver = locationManager.currentCoordinate,
+              let target = resolvedDropoffCoord ?? currentRide?.destination.coordinate else { return nil }
+        return CLLocation(latitude: driver.latitude, longitude: driver.longitude)
+            .distance(from: CLLocation(latitude: target.latitude, longitude: target.longitude))
+    }
+
+    func formatDistance(_ meters: Double) -> String {
+        if meters < 1000 {
+            return "\(Int(meters.rounded())) m"
+        }
+        return String(format: "%.1f km", meters / 1000.0)
+    }
+
+    func updateInAppNavigation(instruction: String, stepDistanceMeters: Double, totalEtaSeconds: TimeInterval, totalDistanceMeters: Double) {
+        let cleanInstr = instruction.isEmpty ? "Sigue la ruta marcada en el mapa" : instruction
+        navNextInstruction = cleanInstr
+        navStepDistanceText = formatDistance(stepDistanceMeters)
+        let mins = max(1, Int((totalEtaSeconds / 60.0).rounded()))
+        navEtaText = "\(mins) min • \(formatDistance(totalDistanceMeters))"
+
+        if isNavigatingInApp && soundEnabled && cleanInstr != lastSpokenInstruction && !instruction.isEmpty {
+            lastSpokenInstruction = cleanInstr
+            let utterance = AVSpeechUtterance(string: cleanInstr)
+            utterance.voice = AVSpeechSynthesisVoice(language: "es-MX") ?? AVSpeechSynthesisVoice(language: "es-ES")
+            utterance.rate = 0.5
+            speechSynthesizer.stopSpeaking(at: .immediate)
+            speechSynthesizer.speak(utterance)
+        }
     }
 
     private func startWaitingTimer() {

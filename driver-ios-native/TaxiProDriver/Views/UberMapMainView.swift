@@ -12,13 +12,24 @@ struct UberMapMainView: View {
 
     var body: some View {
         ZStack {
-            // 1. Mapa Nativo MapKit a pantalla completa con GPS real y rutas MKDirections
+            // 1. Mapa Nativo MapKit a pantalla completa con GPS real, rutas MKDirections y Navegación 3D
             NativeDriverMapView(
                 driverCoordinate: vm.locationManager.currentCoordinate,
                 heading: vm.locationManager.heading,
                 activeOffer: vm.activeOffer,
                 currentRide: vm.currentRide,
-                recenterTrigger: recenterTrigger
+                resolvedPickup: vm.resolvedPickupCoord,
+                resolvedDropoff: vm.resolvedDropoffCoord,
+                isNavigatingInApp: vm.isNavigatingInApp,
+                recenterTrigger: recenterTrigger,
+                onNavigationUpdate: { instr, stepDist, eta, totalDist in
+                    vm.updateInAppNavigation(
+                        instruction: instr,
+                        stepDistanceMeters: stepDist,
+                        totalEtaSeconds: eta,
+                        totalDistanceMeters: totalDist
+                    )
+                }
             )
             .ignoresSafeArea()
 
@@ -341,13 +352,17 @@ struct UberMapMainView: View {
     }
 }
 
-// MARK: - Native MKMapView with Live GPS & Route Polylines
+// MARK: - Native MKMapView with Live GPS, 3D Turn-by-Turn & Route Polylines
 struct NativeDriverMapView: UIViewRepresentable {
     var driverCoordinate: CLLocationCoordinate2D?
     var heading: Double
     var activeOffer: Ride?
     var currentRide: Ride?
+    var resolvedPickup: CLLocationCoordinate2D?
+    var resolvedDropoff: CLLocationCoordinate2D?
+    var isNavigatingInApp: Bool
     var recenterTrigger: UUID
+    var onNavigationUpdate: ((String, Double, TimeInterval, Double) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -358,13 +373,23 @@ struct NativeDriverMapView: UIViewRepresentable {
         mapView.delegate = context.coordinator
         mapView.showsUserLocation = true
         mapView.showsCompass = false
+        mapView.showsTraffic = true
         mapView.pointOfInterestFilter = .includingAll
         return mapView
     }
 
     func updateUIView(_ mapView: MKMapView, context: Context) {
         if let coord = driverCoordinate {
-            if !context.coordinator.didInitialCenter || context.coordinator.lastRecenter != recenterTrigger {
+            if isNavigatingInApp && currentRide != nil {
+                // Cámara 3D estilo Uber Navigation siguiendo rumbo del vehículo
+                let camera = MKMapCamera(
+                    lookingAtCenter: coord,
+                    fromDistance: 420,
+                    pitch: 55,
+                    heading: heading
+                )
+                mapView.setCamera(camera, animated: true)
+            } else if !context.coordinator.didInitialCenter || context.coordinator.lastRecenter != recenterTrigger {
                 context.coordinator.didInitialCenter = true
                 context.coordinator.lastRecenter = recenterTrigger
                 let region = MKCoordinateRegion(center: coord, latitudinalMeters: 1200, longitudinalMeters: 1200)
@@ -372,23 +397,42 @@ struct NativeDriverMapView: UIViewRepresentable {
             }
         }
 
-        // Trazar ruta si hay oferta o viaje activo
-        let routeKey = "\(activeOffer?.id ?? "")|\(currentRide?.id ?? "")|\(currentRide?.status ?? "")"
+        // Trazar ruta si hay oferta o viaje activo (y recalcular si cambian coordenadas resueltas)
+        let pKey = resolvedPickup.map { String(format: "%.4f,%.4f", $0.latitude, $0.longitude) } ?? ""
+        let dKey = resolvedDropoff.map { String(format: "%.4f,%.4f", $0.latitude, $0.longitude) } ?? ""
+        let routeKey = "\(activeOffer?.id ?? "")|\(currentRide?.id ?? "")|\(currentRide?.status ?? "")|\(pKey)|\(dKey)|\(isNavigatingInApp)"
+
         if context.coordinator.lastRouteKey != routeKey {
             context.coordinator.lastRouteKey = routeKey
             mapView.removeOverlays(mapView.overlays)
             mapView.removeAnnotations(mapView.annotations.filter { !($0 is MKUserLocation) })
 
             if let offer = activeOffer {
-                drawRoute(on: mapView, from: driverCoordinate ?? offer.pickup.coordinate, to: offer.destination.coordinate, pickupPin: offer.pickup.coordinate, dropoffPin: offer.destination.coordinate)
+                drawRoute(
+                    on: mapView,
+                    from: driverCoordinate ?? offer.pickup.coordinate,
+                    to: offer.destination.coordinate,
+                    pickupPin: offer.pickup.coordinate,
+                    dropoffPin: offer.destination.coordinate,
+                    fitRoute: true
+                )
             } else if let ride = currentRide {
-                let target = ride.isInProgress ? ride.destination.coordinate : ride.pickup.coordinate
-                drawRoute(on: mapView, from: driverCoordinate ?? ride.pickup.coordinate, to: target, pickupPin: ride.pickup.coordinate, dropoffPin: ride.destination.coordinate)
+                let pCoord = resolvedPickup ?? ride.pickup.coordinate
+                let dCoord = resolvedDropoff ?? ride.destination.coordinate
+                let target = ride.isInProgress ? dCoord : pCoord
+                drawRoute(
+                    on: mapView,
+                    from: driverCoordinate ?? pCoord,
+                    to: target,
+                    pickupPin: pCoord,
+                    dropoffPin: dCoord,
+                    fitRoute: !isNavigatingInApp
+                )
             }
         }
     }
 
-    private func drawRoute(on mapView: MKMapView, from: CLLocationCoordinate2D?, to: CLLocationCoordinate2D?, pickupPin: CLLocationCoordinate2D?, dropoffPin: CLLocationCoordinate2D?) {
+    private func drawRoute(on mapView: MKMapView, from: CLLocationCoordinate2D?, to: CLLocationCoordinate2D?, pickupPin: CLLocationCoordinate2D?, dropoffPin: CLLocationCoordinate2D?, fitRoute: Bool) {
         if let p = pickupPin {
             let ann = MKPointAnnotation()
             ann.coordinate = p
@@ -409,8 +453,22 @@ struct NativeDriverMapView: UIViewRepresentable {
 
         MKDirections(request: req).calculate { response, _ in
             guard let route = response?.routes.first else { return }
-            mapView.addOverlay(route.polyline)
-            mapView.setVisibleMapRect(route.polyline.boundingMapRect, edgePadding: UIEdgeInsets(top: 110, left: 40, bottom: 340, right: 40), animated: true)
+            DispatchQueue.main.async {
+                mapView.addOverlay(route.polyline)
+                if fitRoute {
+                    mapView.setVisibleMapRect(
+                        route.polyline.boundingMapRect,
+                        edgePadding: UIEdgeInsets(top: 130, left: 40, bottom: 340, right: 40),
+                        animated: true
+                    )
+                }
+
+                // Extraer próxima maniobra Turn-by-Turn para el banner estilo Uber
+                let nextStep = route.steps.first(where: { !$0.instructions.isEmpty }) ?? route.steps.first
+                let instruction = nextStep?.instructions ?? "Sigue la ruta marcada"
+                let stepDist = nextStep?.distance ?? route.distance
+                onNavigationUpdate?(instruction, stepDist, route.expectedTravelTime, route.distance)
+            }
         }
     }
 
@@ -422,8 +480,8 @@ struct NativeDriverMapView: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let polyline = overlay as? MKPolyline {
                 let renderer = MKPolylineRenderer(polyline: polyline)
-                renderer.strokeColor = UIColor(red: 0.07, green: 0.09, blue: 0.15, alpha: 0.92)
-                renderer.lineWidth = 5
+                renderer.strokeColor = UIColor(red: 0.15, green: 0.43, blue: 0.95, alpha: 0.95)
+                renderer.lineWidth = 6
                 return renderer
             }
             return MKOverlayRenderer(overlay: overlay)

@@ -14,6 +14,7 @@ final class SocketService: ObservableObject {
     var onRideAssigned: ((Ride) -> Void)?
     var onRideExpired: ((String) -> Void)?
     var onRideCancelled: ((String) -> Void)?
+    var onRideUpdate: ((String, String) -> Void)?
     var onRideError: ((String) -> Void)?
     var onVerificationRestricted: ((String) -> Void)?
     var onDriverStatusUpdated: ((String) -> Void)?
@@ -104,6 +105,16 @@ final class SocketService: ObservableObject {
             let rideId = (dict["id"] as? String) ?? (dict["rideId"] as? String) ?? ""
             DispatchQueue.main.async {
                 self?.onRideCancelled?(rideId)
+            }
+        }
+
+        socket.on("ride:update") { [weak self] data, _ in
+            guard let dict = data.first as? [String: Any] else { return }
+            let rideId = (dict["id"] as? String) ?? (dict["rideId"] as? String) ?? ""
+            let status = ((dict["status"] as? String) ?? "").lowercased()
+            guard !rideId.isEmpty, !status.isEmpty else { return }
+            DispatchQueue.main.async {
+                self?.onRideUpdate?(rideId, status)
             }
         }
 

@@ -53,6 +53,9 @@ workflows:
           cd driver-ios-native
           LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" || echo 0)
           agvtool new-version -all $(($LATEST_BUILD_NUMBER + 1))
+      - name: Generar export_options.plist con los perfiles instalados
+        script: |
+          xcode-project use-profiles --project "$XCODE_PROJECT"
       - name: Compilar y archivar IPA nativo
         script: |
           xcode-project build-ipa \

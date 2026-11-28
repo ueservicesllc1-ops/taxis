@@ -4349,8 +4349,8 @@ io.on('connection', (socket) => {
         currentRide: existingActiveRide ? existingActiveRide.id : null,
         fcmToken,
         isOnline: true,
-        verificationStatus: prevDriver?.verificationStatus || 'pending',
-        approvalStatus: prevDriver?.approvalStatus || 'pending',
+        verificationStatus: prevDriver?.verificationStatus || data.verificationStatus || data.approvalStatus || 'pending',
+        approvalStatus: prevDriver?.approvalStatus || data.approvalStatus || data.verificationStatus || 'pending',
         status: existingActiveRide ? 'busy' : 'available',
         connectedAt: new Date(),
         lastUpdate: new Date()

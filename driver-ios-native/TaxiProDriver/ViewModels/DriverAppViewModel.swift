@@ -359,14 +359,30 @@ final class DriverAppViewModel: ObservableObject {
         }
     }
 
+    private func updateScreenKeepAwake() {
+        UIApplication.shared.isIdleTimerDisabled = (isOnline || currentRide != nil)
+    }
+
+    func handleAppBecameActive() {
+        updateScreenKeepAwake()
+        guard route == .mainMap, let profile = driverProfile else { return }
+        if !socketService.isConnected {
+            connectSocketIfNeeded()
+        } else if isOnline {
+            socketService.registerDriver(profile: profile, location: locationManager.currentCoordinate)
+            socketService.emitAvailability(driverId: profile.id, available: true, location: locationManager.currentCoordinate)
+        }
+    }
+
     private func setupSocketCallbacks() {
         socketService.onConnect = { [weak self] in
             guard let self else { return }
             self.isSocketConnected = true
-            self.isOnline = false
             if let profile = self.driverProfile {
-                self.socketService.registerDriver(profile: profile, location: self.locationManager.currentCoordinate)
-                self.socketService.emitAvailability(driverId: profile.id, available: false, location: self.locationManager.currentCoordinate)
+                if self.isOnline || self.currentRide != nil {
+                    self.socketService.registerDriver(profile: profile, location: self.locationManager.currentCoordinate)
+                    self.socketService.emitAvailability(driverId: profile.id, available: self.isOnline, location: self.locationManager.currentCoordinate)
+                }
             }
         }
 
@@ -390,6 +406,7 @@ final class DriverAppViewModel: ObservableObject {
             self.dismissOffer()
             self.queuedOffers.removeAll { $0.id == ride.id }
             self.currentRide = ride
+            self.updateScreenKeepAwake()
             self.playSuccessFeedback()
             self.showToast("Viaje confirmado. Dirígete al punto de recogida.")
         }
@@ -443,6 +460,7 @@ final class DriverAppViewModel: ObservableObject {
 
         let target = !isOnline
         isOnline = target
+        updateScreenKeepAwake()
 
         let coord = locationManager.currentCoordinate
         do {
@@ -452,18 +470,26 @@ final class DriverAppViewModel: ObservableObject {
                 lat: coord?.latitude ?? 0,
                 lng: coord?.longitude ?? 0
             )
-            socketService.emitAvailability(driverId: profile.id, available: target, location: coord)
+
+            if !socketService.isConnected {
+                connectSocketIfNeeded()
+            }
 
             if target {
+                // Re-registrar conductor en el servidor antes de marcar disponible (evita que falte en el Map del servidor)
+                socketService.registerDriver(profile: profile, location: coord)
+                socketService.emitAvailability(driverId: profile.id, available: true, location: coord)
                 UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
                 showToast("Tienes conexión • Buscando viajes cercanos...")
             } else {
+                socketService.emitAvailability(driverId: profile.id, available: false, location: coord)
                 dismissOffer()
                 queuedOffers.removeAll()
                 showToast("Estás desconectado")
             }
         } catch {
             isOnline = !target
+            updateScreenKeepAwake()
             showToast("No se pudo actualizar tu estado de conexión")
         }
     }
@@ -549,6 +575,7 @@ final class DriverAppViewModel: ObservableObject {
         earnings.totalEarnings += finalFare
         stopWaitingTimer()
         currentRide = nil
+        updateScreenKeepAwake()
         playSuccessFeedback()
         showToast(String(format: "¡Viaje completado! +$%.2f", finalFare))
         Task { await loadEarningsAndTrips() }
@@ -559,6 +586,7 @@ final class DriverAppViewModel: ObservableObject {
         socketService.emitCancelRide(rideId: ride.id, reason: reason)
         stopWaitingTimer()
         currentRide = nil
+        updateScreenKeepAwake()
         showToast("Viaje cancelado")
     }
 

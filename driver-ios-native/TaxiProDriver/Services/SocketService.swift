@@ -18,15 +18,20 @@ final class SocketService: ObservableObject {
     var onVerificationRestricted: ((String) -> Void)?
     var onDriverStatusUpdated: ((String) -> Void)?
 
+    private var latestToken: String?
+
     func connect(authToken: String? = nil) {
         guard let url = URL(string: AppConfig.serverBaseURL) else { return }
+        latestToken = authToken
+
         var config: SocketIOClientConfiguration = [
             .log(false),
             .compress,
+            .version(.three),
             .reconnects(true),
             .reconnectAttempts(-1),
             .reconnectWait(2),
-            .forceWebsockets(true)
+            .reconnectWaitMax(10)
         ]
 
         if let token = authToken {
@@ -37,7 +42,11 @@ final class SocketService: ObservableObject {
         socket = manager?.defaultSocket
 
         registerHandlers()
-        socket?.connect()
+        if let token = authToken {
+            socket?.connect(withPayload: ["token": token])
+        } else {
+            socket?.connect()
+        }
     }
 
     func disconnect() {

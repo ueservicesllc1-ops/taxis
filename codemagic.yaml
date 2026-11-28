@@ -50,10 +50,10 @@ workflows:
           xcodegen generate
       - name: Incrementar número de build automáticamente
         script: |
+          NEXT_BUILD=$(( ${PROJECT_BUILD_NUMBER:-1} + 10 ))
+          echo "Estableciendo build number en: $NEXT_BUILD"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $NEXT_BUILD" driver-ios-native/TaxiProDriver/Info.plist
           cd driver-ios-native
-          LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" || echo 0)
-          NEXT_BUILD=$(($LATEST_BUILD_NUMBER + 1))
-          echo "Subiendo build number a: $NEXT_BUILD"
           agvtool new-version -all $NEXT_BUILD
       - name: Generar export_options.plist con los perfiles instalados
         script: |

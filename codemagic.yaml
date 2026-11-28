@@ -6,9 +6,6 @@ workflows:
     integrations:
       app_store_connect: Apple App Store
     environment:
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.taxipronj.driver
       vars:
         BUNDLE_ID: "com.taxipronj.driver"
         XCODE_PROJECT: "driver-ios-native/TaxiProDriver.xcodeproj"
@@ -31,8 +28,15 @@ workflows:
           cd driver-ios-native
           LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" || echo 0)
           agvtool new-version -all $(($LATEST_BUILD_NUMBER + 1))
-      - name: Aplicar perfil de firma al proyecto Xcode
+      - name: Crear certificado, perfil App Store y aplicar firma
         script: |
+          keychain initialize
+          openssl genrsa -out /tmp/cert_key.pem 2048
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --type IOS_APP_STORE \
+            --create \
+            --certificate-key=@file:/tmp/cert_key.pem
+          keychain add-certificates
           xcode-project use-profiles --project "$XCODE_PROJECT"
       - name: Compilar y archivar IPA nativo
         script: |

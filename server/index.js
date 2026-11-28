@@ -5119,13 +5119,12 @@ io.on('connection', (socket) => {
         ride.driver = null;
         ride.driverId = null;
 
-        // Difundir a la flota disponible activa
+        // Difundir únicamente a otros taxistas disponibles (nunca al conductor recién desasignado)
         drivers.forEach(driver => {
           if (driver.available && driver.id !== prevDriverId) {
             io.to(driver.id).emit('ride:new', ride);
           }
         });
-        io.emit('ride:new', ride);
         logger.info(`Carrera ${rideId} desasignada por "${reason}". Reasignando automáticamente a la flota activa.`);
       } else if (reassignMode === 'manual' && newDriverId) {
         // Asignar inmediatamente a un taxista específico
@@ -5156,11 +5155,15 @@ io.on('connection', (socket) => {
       } else {
         // Cancelar carrera por completo
         ride.status = 'cancelled';
+        ride.assignedDriver = null;
+        ride.driver = null;
+        ride.driverId = null;
         ride.cancelledAt = new Date();
         ride.cancelReason = reason;
         ride.dispatchTriggered = true;
         ride.updatedAt = new Date().toISOString();
         ride.version = (ride.version || 1) + 1;
+        io.emit('ride:cancelled', ride);
         logger.info(`Carrera ${rideId} cancelada definitivamente. Motivo: ${reason}`);
       }
 

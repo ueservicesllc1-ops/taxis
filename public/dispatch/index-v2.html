@@ -1955,8 +1955,12 @@
                         ¿Qué deseas hacer con la carrera?
                     </label>
                     <div style="display:flex; flex-direction:column; gap:10px; font-size:13px;">
+                        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; color:#f87171;">
+                            <input type="radio" name="reassignAction" value="cancel" checked>
+                            <span>❌ <strong>Cancelar carrera definitivamente</strong> (No volver a ofertar)</span>
+                        </label>
                         <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                            <input type="radio" name="reassignAction" value="auto" checked>
+                            <input type="radio" name="reassignAction" value="auto">
                             <span>⚡ <strong>Reasignar automáticamente</strong> a otro taxista activo (Buscar reemplazo)</span>
                         </label>
                         <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
@@ -1966,10 +1970,6 @@
                         <select id="cancelReassignDriverSelect" class="driver-select" style="margin-left:24px; width:calc(100% - 24px); padding:6px 10px; background:#27272a; color:#fff; border:1px solid #3b82f6; border-radius:6px; font-size:12px; display:none;">
                             <option value="">-- Seleccionar taxista disponible --</option>
                         </select>
-                        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; color:#f87171;">
-                            <input type="radio" name="reassignAction" value="cancel">
-                            <span>❌ <strong>Cancelar carrera definitivamente</strong> (No volver a ofertar)</span>
-                        </label>
                     </div>
                 </div>
             </div>

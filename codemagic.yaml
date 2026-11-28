@@ -6,9 +6,6 @@ workflows:
     integrations:
       app_store_connect: codemagic
     environment:
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.taxipronj.driver
       vars:
         BUNDLE_ID: "com.taxipronj.driver"
         XCODE_PROJECT: "driver-ios-native/TaxiProDriver.xcodeproj"
@@ -26,8 +23,13 @@ workflows:
             echo "ERROR: Falta driver-ios-native/TaxiProDriver/GoogleService-Info.plist"
             exit 1
           fi
-      - name: Configurar firma automática de Apple Developer
+      - name: Crear/descargar certificados y perfil de firma automáticamente
         script: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --type IOS_APP_STORE \
+            --create
+          keychain add-certificates
           xcode-project use-profiles --project "$XCODE_PROJECT"
       - name: Incrementar número de build automáticamente
         script: |

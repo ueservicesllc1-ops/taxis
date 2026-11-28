@@ -771,6 +771,30 @@ body.uber-mode {
     text-overflow: ellipsis;
 }
 
+.offer-action-row {
+    display: grid;
+    grid-template-columns: 1fr 1.35fr;
+    gap: 10px;
+}
+
+.uber-reject-bottom-btn {
+    width: 100%;
+    padding: 15px;
+    border-radius: 12px;
+    border: none;
+    background: #fee2e2;
+    color: #dc2626;
+    font-size: 1rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.uber-reject-bottom-btn:active {
+    transform: scale(0.98);
+    background: #fecaca;
+}
+
 .uber-accept-btn {
     width: 100%;
     padding: 15px;

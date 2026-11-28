@@ -1211,7 +1211,7 @@ function setupUberUIListeners() {
         clearOfferTimer();
     });
 
-    document.getElementById('btnRejectOffer')?.addEventListener('click', () => {
+    const handleRejectOfferClick = () => {
         if (!state.activeOffer || !state.user) return;
         const rideId = state.activeOffer.id;
         socket.emit('ride:rejected', { rideId, driverId: state.user.uid, reason: 'driver_declined' });
@@ -1221,7 +1221,9 @@ function setupUberUIListeners() {
         if (state.availableRides.length > 0 && state.available) {
             showRideOffer(state.availableRides[0]);
         }
-    });
+    };
+    document.getElementById('btnRejectOffer')?.addEventListener('click', handleRejectOfferClick);
+    document.getElementById('btnRejectOfferBottom')?.addEventListener('click', handleRejectOfferClick);
 
     // Modal Finalizar Viaje (Confirmar cobro)
     const completeModal = document.getElementById('completeTripModal');

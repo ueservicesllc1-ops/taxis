@@ -145,11 +145,30 @@ struct RideOfferCardView: View {
                 }
             }
 
-            // Botón azul Aceptar
-            Button {
-                vm.acceptActiveOffer()
-            } label: {
-                Text("Aceptar")
+            // Botones Rechazar y Aceptar (claros y accesibles)
+            HStack(spacing: 10) {
+                Button {
+                    vm.rejectActiveOffer()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "xmark.circle.fill")
+                        Text("Rechazar")
+                    }
+                    .font(.headline.weight(.bold))
+                    .foregroundColor(Color(hex: "DC2626"))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .background(Color(hex: "FEE2E2"))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+
+                Button {
+                    vm.acceptActiveOffer()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                        Text("Aceptar")
+                    }
                     .font(.headline.weight(.heavy))
                     .foregroundColor(.white)
                     .frame(maxWidth: .infinity)
@@ -157,6 +176,7 @@ struct RideOfferCardView: View {
                     .background(Color(hex: "276EF1"))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .shadow(color: Color(hex: "276EF1").opacity(0.35), radius: 10, y: 4)
+                }
             }
         }
         .padding(16)

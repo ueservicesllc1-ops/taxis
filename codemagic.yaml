@@ -12,23 +12,13 @@ workflows:
         XCODE_SCHEME: "TaxiProDriver"
       xcode: latest
     scripts:
-      - name: Instalar XcodeGen y generar proyecto nativo
-        script: |
-          brew install xcodegen
-          cd driver-ios-native
-          xcodegen generate
       - name: Verificar GoogleService-Info.plist
         script: |
           if [ ! -f "driver-ios-native/TaxiProDriver/GoogleService-Info.plist" ]; then
             echo "ERROR: Falta driver-ios-native/TaxiProDriver/GoogleService-Info.plist"
             exit 1
           fi
-      - name: Incrementar número de build automáticamente
-        script: |
-          cd driver-ios-native
-          LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" || echo 0)
-          agvtool new-version -all $(($LATEST_BUILD_NUMBER + 1))
-      - name: Crear certificado, perfil App Store y aplicar firma
+      - name: Crear certificado y perfil App Store en Apple Developer
         script: |
           keychain initialize
           openssl genrsa -out /tmp/cert_key.pem 2048
@@ -37,7 +27,27 @@ workflows:
             --create \
             --certificate-key=@file:/tmp/cert_key.pem
           keychain add-certificates
-          xcode-project use-profiles --project "$XCODE_PROJECT"
+      - name: Leer equipo y nombre del perfil descargado
+        script: |
+          PROFILE_FILE=$(ls ~/Library/MobileDevice/Provisioning\ Profiles/*.mobileprovision | head -1)
+          echo "Perfil encontrado: $PROFILE_FILE"
+          security cms -D -i "$PROFILE_FILE" > /tmp/profile.plist
+          PROFILE_SPECIFIER=$(/usr/libexec/PlistBuddy -c 'Print :Name' /tmp/profile.plist)
+          DEVELOPMENT_TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' /tmp/profile.plist)
+          echo "Team: $DEVELOPMENT_TEAM"
+          echo "Profile: $PROFILE_SPECIFIER"
+          echo "PROFILE_SPECIFIER=$PROFILE_SPECIFIER" >> $CM_ENV
+          echo "DEVELOPMENT_TEAM=$DEVELOPMENT_TEAM" >> $CM_ENV
+      - name: Generar proyecto nativo con XcodeGen
+        script: |
+          brew install xcodegen
+          cd driver-ios-native
+          xcodegen generate
+      - name: Incrementar número de build automáticamente
+        script: |
+          cd driver-ios-native
+          LATEST_BUILD_NUMBER=$(app-store-connect get-latest-testflight-build-number "$BUNDLE_ID" || echo 0)
+          agvtool new-version -all $(($LATEST_BUILD_NUMBER + 1))
       - name: Compilar y archivar IPA nativo
         script: |
           xcode-project build-ipa \

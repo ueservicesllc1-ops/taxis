@@ -57,18 +57,23 @@ final class APIService {
             throw URLError(.badURL)
         }
 
-        let payload: [String: Any] = [
-            "documents": [
-                docType: [
-                    "type": docType,
-                    "url": urlString,
-                    "secureUrl": urlString,
-                    "expiryDate": expiryDate as Any,
-                    "uploadedAt": ISO8601DateFormatter().string(from: Date())
-                ]
-            ],
-            "notes": notes.isEmpty ? "Documento \(docType) actualizado por el conductor." : notes
-        ]
+        var docEntry: [String: Any] = [:]
+        docEntry["type"] = docType
+        docEntry["url"] = urlString
+        docEntry["secureUrl"] = urlString
+        docEntry["uploadedAt"] = ISO8601DateFormatter().string(from: Date())
+        if let expiryDate = expiryDate, !expiryDate.isEmpty {
+            docEntry["expiryDate"] = expiryDate
+        } else {
+            docEntry["expiryDate"] = NSNull()
+        }
+
+        var documents: [String: Any] = [:]
+        documents[docType] = docEntry
+
+        var payload: [String: Any] = [:]
+        payload["documents"] = documents
+        payload["notes"] = notes.isEmpty ? "Documento \(docType) actualizado por el conductor." : notes
 
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"

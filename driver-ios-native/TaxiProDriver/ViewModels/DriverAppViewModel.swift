@@ -208,83 +208,73 @@ final class DriverAppViewModel: ObservableObject {
             let interiorUrl = try await uploadOptional(form.photoInterior, name: "vehicle_interior.jpg", category: "vehicle_interior", token: token)
 
             let nowIso = ISO8601DateFormatter().string(from: Date())
-            let driverData: [String: Any] = [
-                "id": user.uid,
-                "driverId": user.uid,
-                "name": form.name,
-                "email": form.email,
-                "phone": form.phone,
-                "dob": form.dob,
-                "address": form.address,
-                "city": form.city,
-                "state": form.state.uppercased(),
-                "zip": form.zip,
-                "ssnItinMasked": form.ssn,
-                "vehicle": [
-                    "brand": form.brand,
-                    "model": form.model,
-                    "year": form.year,
-                    "color": form.color,
-                    "plate": form.plate.uppercased(),
-                    "plateState": form.plateState.uppercased(),
-                    "vin": form.vin.uppercased(),
-                    "vehicleType": form.vehicleType,
-                    "capacity": form.capacity,
-                    "doors": form.doors,
-                    "fuelType": form.fuelType,
-                    "photos": [
-                        "front": frontUrl,
-                        "back": backUrl,
-                        "side": sideUrl,
-                        "interior": interiorUrl
-                    ]
-                ],
-                "documents": [
-                    "license": [
-                        "type": "license",
-                        "url": licenseUrl,
-                        "secureUrl": licenseUrl,
-                        "expiryDate": form.licenseExpiry.isEmpty ? NSNull() : form.licenseExpiry,
-                        "uploadedAt": nowIso,
-                        "status": "pending"
-                    ],
-                    "licenseUrl": licenseUrl,
-                    "registration": [
-                        "type": "registration",
-                        "url": regUrl,
-                        "secureUrl": regUrl,
-                        "expiryDate": form.registrationExpiry.isEmpty ? NSNull() : form.registrationExpiry,
-                        "uploadedAt": nowIso,
-                        "status": "pending"
-                    ],
-                    "registrationUrl": regUrl,
-                    "insurance": [
-                        "type": "insurance",
-                        "url": insUrl,
-                        "secureUrl": insUrl,
-                        "expiryDate": form.insuranceExpiry.isEmpty ? NSNull() : form.insuranceExpiry,
-                        "uploadedAt": nowIso,
-                        "status": "pending"
-                    ],
-                    "insuranceUrl": insUrl,
-                    "address_proof": [
-                        "type": "address_proof",
-                        "url": addrUrl,
-                        "secureUrl": addrUrl,
-                        "uploadedAt": nowIso,
-                        "status": "pending"
-                    ],
-                    "addressProofUrl": addrUrl
-                ],
-                "approvalStatus": "pending",
-                "status": "pending",
-                "available": false,
-                "isOnline": false,
-                "rating": 5.0,
-                "ridesCompleted": 0,
-                "createdAt": nowIso,
-                "updatedAt": nowIso
-            ]
+            func docEntry(_ type: String, _ url: String, _ expiry: String?) -> [String: Any] {
+                var entry: [String: Any] = [:]
+                entry["type"] = type
+                entry["url"] = url
+                entry["secureUrl"] = url
+                entry["uploadedAt"] = nowIso
+                entry["status"] = "pending"
+                if let expiry = expiry, !expiry.isEmpty {
+                    entry["expiryDate"] = expiry
+                } else {
+                    entry["expiryDate"] = NSNull()
+                }
+                return entry
+            }
+
+            var photos: [String: Any] = [:]
+            photos["front"] = frontUrl
+            photos["back"] = backUrl
+            photos["side"] = sideUrl
+            photos["interior"] = interiorUrl
+
+            var vehicle: [String: Any] = [:]
+            vehicle["brand"] = form.brand
+            vehicle["model"] = form.model
+            vehicle["year"] = form.year
+            vehicle["color"] = form.color
+            vehicle["plate"] = form.plate.uppercased()
+            vehicle["plateState"] = form.plateState.uppercased()
+            vehicle["vin"] = form.vin.uppercased()
+            vehicle["vehicleType"] = form.vehicleType
+            vehicle["capacity"] = form.capacity
+            vehicle["doors"] = form.doors
+            vehicle["fuelType"] = form.fuelType
+            vehicle["photos"] = photos
+
+            var documents: [String: Any] = [:]
+            documents["license"] = docEntry("license", licenseUrl, form.licenseExpiry)
+            documents["licenseUrl"] = licenseUrl
+            documents["registration"] = docEntry("registration", regUrl, form.registrationExpiry)
+            documents["registrationUrl"] = regUrl
+            documents["insurance"] = docEntry("insurance", insUrl, form.insuranceExpiry)
+            documents["insuranceUrl"] = insUrl
+            documents["address_proof"] = docEntry("address_proof", addrUrl, nil)
+            documents["addressProofUrl"] = addrUrl
+
+            var driverData: [String: Any] = [:]
+            driverData["id"] = user.uid
+            driverData["driverId"] = user.uid
+            driverData["name"] = form.name
+            driverData["email"] = form.email
+            driverData["phone"] = form.phone
+            driverData["dob"] = form.dob
+            driverData["address"] = form.address
+            driverData["city"] = form.city
+            driverData["state"] = form.state.uppercased()
+            driverData["zip"] = form.zip
+            driverData["ssnItinMasked"] = form.ssn
+            driverData["vehicle"] = vehicle
+            driverData["documents"] = documents
+            driverData["approvalStatus"] = "pending"
+            driverData["status"] = "pending"
+            driverData["available"] = false
+            driverData["isOnline"] = false
+            driverData["rating"] = 5.0
+            driverData["ridesCompleted"] = 0
+            driverData["createdAt"] = nowIso
+            driverData["updatedAt"] = nowIso
 
             try await AuthService.shared.saveDriverProfile(uid: user.uid, data: driverData)
             await APIService.shared.registerDriverOnBackend(payload: driverData, token: token)

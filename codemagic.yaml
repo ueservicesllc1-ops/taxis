@@ -6,6 +6,8 @@ workflows:
     integrations:
       app_store_connect: Apple App Store
     environment:
+      groups:
+        - ios_signing
       vars:
         BUNDLE_ID: "com.taxipronj.driver"
         XCODE_PROJECT: "driver-ios-native/TaxiProDriver.xcodeproj"

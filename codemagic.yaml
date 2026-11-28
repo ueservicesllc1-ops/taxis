@@ -20,12 +20,15 @@ workflows:
           fi
       - name: Crear certificado y perfil App Store en Apple Developer
         script: |
+          if [ -z "$CERTIFICATE_PRIVATE_KEY" ]; then
+            echo "ERROR: Falta la variable secreta CERTIFICATE_PRIVATE_KEY en Codemagic (Environment variables)."
+            exit 1
+          fi
           keychain initialize
-          openssl genrsa -out /tmp/cert_key.pem 2048
           app-store-connect fetch-signing-files "$BUNDLE_ID" \
             --type IOS_APP_STORE \
             --create \
-            --certificate-key=@file:/tmp/cert_key.pem
+            --certificate-key=@env:CERTIFICATE_PRIVATE_KEY
           keychain add-certificates
       - name: Leer equipo y nombre del perfil descargado
         script: |
